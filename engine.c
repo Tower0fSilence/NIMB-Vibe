@@ -1809,6 +1809,11 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
             g->b[i] = 0.15f + 0.70f * g->b[i] * (1.0f - 0.6f * g->tone);
             g->c[i] = 1.0f - g->b[i];
         }
+        if (type == NIMB_FX_RV6HALL || type == NIMB_FX_RV6PLATE ||
+            type == NIMB_FX_HOF2HALL || type == NIMB_FX_HOF2PLATE || type == NIMB_FX_HOF2CHURCH ||
+            type == NIMB_FX_CTXHALL || type == NIMB_FX_CTXCATH || type == NIMB_FX_CTXPLATE ||
+            type == NIMB_FX_VZHALL || type == NIMB_FX_VZPLATE || type == NIMB_FX_VZCAVE)
+            g->c[1] = fm_powf(g->extra, 3.5f);   /* FDN loop gain (RT-calibrated) */
         /* Per-mode voicing beyond line lengths: output diffuser coefficient
          * (g->d[0]), input-diffusion amount (g->d[1]) and tail read
          * modulation in samples (g->d[2]).  Springs diffuse hard at the
@@ -2395,10 +2400,12 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
          * continuously: the first quarter of each TIME period captures the
          * input and the rest replays it at FEEDBACK depth. */
         {
-            /* Capture re-arms on input transients (the held-footswitch
-             * gesture, approximated by an envelope trigger): a fresh attack
-             * restarts the capture quarter phase-aligned to the hit. */
+            /* Capture re-arms on input transients and on strikes (the
+             * held-footswitch gesture, approximated by envelope + inject
+             * triggers): a fresh attack restarts the capture quarter
+             * phase-aligned to the hit. */
             float an = fm_fabsf(x);
+            if (inj_env[c] > 0.6f && d->phase > 0.25f) d->phase = 0.0f;
             if (an > 6000.0f && d->env < 3000.0f) d->phase = 0.0f;
             d->env = an > d->env ? an : d->env * 0.999f;
         }
@@ -2551,6 +2558,15 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
         int16_t *bank = mod_bank(f);
         if (!bank) return x;
         tail = g->drive;      /* TRAILS switch */
+        /* Hall/plate-class modes run a feedback delay network instead of
+         * the 4-comb/Freeverb voice (below).  Their bank layout differs:
+         * FDN lines occupy 0..6399, pre-delay/ER line sits at 6400. */
+        uint32_t fdn_on = (g->mode == NIMB_FX_RV6HALL || g->mode == NIMB_FX_RV6PLATE ||
+                           g->mode == NIMB_FX_HOF2HALL || g->mode == NIMB_FX_HOF2PLATE || g->mode == NIMB_FX_HOF2CHURCH ||
+                           g->mode == NIMB_FX_CTXHALL || g->mode == NIMB_FX_CTXCATH || g->mode == NIMB_FX_CTXPLATE ||
+                           g->mode == NIMB_FX_VZHALL || g->mode == NIMB_FX_VZPLATE || g->mode == NIMB_FX_VZCAVE) ? 1u : 0u;
+        uint32_t pb = fdn_on ? 6400u : 4u * NIMB_REV_SLICE;
+        uint32_t plen = NIMB_MOD_SAMPLES - pb;
         if (g->mode == NIMB_FX_RV7REV) {
             /* RV-7 REVERSE: two halves of the fourth bank alternate so one
              * recorded block can be replayed backwards into three combs while
@@ -2611,26 +2627,24 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
              * depth in samples, tap-scaled at apply): input delay line in
              * the bank tail at offset 2048 (3596 samples on the grown bank:
              * up to ~105 ms, vs the old 508-sample/16 ms cap). */
-            uint32_t plen = NIMB_MOD_SAMPLES - 4u * NIMB_REV_SLICE;
             uint32_t n = (uint32_t)(g->depth + 0.5f);
             uint32_t idx, rp;
             if (n > plen - 8u) n = plen - 8u;
             idx = f->w % plen;
             er_idx = idx; er_written = 1;
             rp = (idx + plen - (n % plen)) % plen;
-            bank[4u * NIMB_REV_SLICE + idx] = q15_quant(x, &f->qerr, c);
-            feed = (float)bank[4u * NIMB_REV_SLICE + rp];
+            bank[pb + idx] = q15_quant(x, &f->qerr, c);
+            feed = (float)bank[pb + rp];
         }
         else if (er_on) {
-            uint32_t plen2 = NIMB_MOD_SAMPLES - 4u * NIMB_REV_SLICE;
-            er_idx = f->w % plen2;
-            bank[4u * NIMB_REV_SLICE + er_idx] = q15_quant(x, &f->qerr, c);
+            er_idx = f->w % plen;
+            bank[pb + er_idx] = q15_quant(x, &f->qerr, c);
             er_written = 1;
         }
         if (er_on && er_written) {
             static const float er_age[6] = { 0.0013f, 0.0027f, 0.0051f, 0.0089f, 0.013f, 0.019f };
             static const float er_sgn[6] = { 1.0f, -0.7f, 1.0f, 0.7f, -0.5f, 0.4f };
-            uint32_t plen3 = NIMB_MOD_SAMPLES - 4u * NIMB_REV_SLICE;
+            uint32_t plen3 = plen;
             float esc = 1.0f, er = 0.0f;
             uint32_t k3;
             if (g->mode == NIMB_FX_RV6ROOM || (g->mode >= NIMB_FX_HOF2ROOM && g->mode == NIMB_FX_HOF2ROOM) ||
@@ -2642,7 +2656,7 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
             for (k3 = 0; k3 < 6u; k3++) {
                 uint32_t age = (uint32_t)(er_age[k3] * esc * (float)NIMB_SRATE);
                 uint32_t ii = (er_idx + plen3 - (age % plen3)) % plen3;
-                er += er_sgn[k3] * (float)bank[4u * NIMB_REV_SLICE + ii];
+                er += er_sgn[k3] * (float)bank[pb + ii];
             }
             feed += er * 0.16f;
         }
@@ -2703,12 +2717,49 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
                     sB = ap1_run(&d->apz[6], ca, sB);
                     sB = ap1_run(&d->apz[7], cb, sB);
                 }
+                {
+                    /* Pickup formant: a damped resonator at the tank's main
+                     * spring resonance (~900 Hz) coupled into the output. */
+                    float res = sB + 1.8273f * d->apz[8] - 0.8464f * d->apz[9];   /* 2Rcos(w), R^2=0.8464: poles at R=0.92 */
+                    if (res > 50000.0f) res = 50000.0f;
+                    else if (res < -50000.0f) res = -50000.0f;
+                    d->apz[9] = d->apz[8];
+                    d->apz[8] = res;
+                    sB += 0.35f * res;
+                }
                 d->q[0] += (0.004f + 0.5f * g->tone * g->tone) * (sB - d->q[0]);
                 d->q[1] += (0.004f + 0.5f * g->tone * g->tone) * (d->q[0] - d->q[1]);
                 d->last = d->q[1];
                 sum = (softclip(sB * 1.1f) * 0.9f + 0.5f * sA + 0.35f * d->q[1]) * 4.0f;   /* pickup transducer saturation */
                 d->w[0] = (wa + 1u) % LA;
                 d->w[1] = (wb + 1u) % LB;
+            } else if (fdn_on) {
+                /* Feedback delay network: 4 mutually-coupled lines through a
+                 * Hadamard mixer, per-line Tone damping (q[i] low-passes),
+                 * unitary mixing scaled by the RT-calibrated gain (c[1]).
+                 * Lines at offsets 0/1600/3200/4800 (stride > longest line);
+                 * write heads in d->w[0..3]. */
+                static const uint16_t fdn_base[4] = { 1061u, 1187u, 1279u, 1403u };
+                static const uint32_t fdn_off[4] = { 0u, 1600u, 3200u, 4800u };
+                float rd[4], mx[4];
+                uint32_t ii;
+                for (ii = 0; ii < 4u; ii++) {
+                    uint32_t ln = (uint32_t)(((uint32_t)fdn_base[ii] * NIMB_SRATE) / 44100u);
+                    uint32_t wp = d->w[ii] % ln;
+                    rd[ii] = (float)bank[fdn_off[ii] + ((wp + 1u) % ln)];
+                    d->q[ii] += (0.004f + 0.5f * g->tone * g->tone) * (1.15f - g->b[ii] * 0.5f) * (rd[ii] - d->q[ii]);
+                }
+                mx[0] = 0.5f * (d->q[0] + d->q[1] + d->q[2] + d->q[3]);
+                mx[1] = 0.5f * (d->q[0] - d->q[1] + d->q[2] - d->q[3]);
+                mx[2] = 0.5f * (d->q[0] + d->q[1] - d->q[2] - d->q[3]);
+                mx[3] = 0.5f * (d->q[0] - d->q[1] - d->q[2] + d->q[3]);
+                for (ii = 0; ii < 4u; ii++) {
+                    uint32_t ln = (uint32_t)(((uint32_t)fdn_base[ii] * NIMB_SRATE) / 44100u);
+                    uint32_t wp = d->w[ii] % ln;
+                    bank[fdn_off[ii] + wp] = q15_quant(feed * 0.5f + g->c[1] * mx[ii], &f->qerr, c);
+                    d->w[ii] = (wp + 1u) % ln;
+                }
+                sum = d->q[0] + d->q[1] + d->q[2] + d->q[3];
             } else
             for (i = 0; i < 4u; i++) {
             uint32_t ridx;
@@ -3731,6 +3782,7 @@ static float dirt_process(uint32_t c, uint32_t s, float x, uint32_t side)
             y = (y < 0.0f ? -dz : dz) * 1.6f;
         }
         if (g->fx == NIMB_FX_METAL) y = bq_run(&dirt_pre[side][c][s], y);
+        if (g->fx == NIMB_FX_METAL) y = softclip(y * 2.2f) * 0.55f;   /* opamp 3a rail clip ahead of the diodes */
         y = clip_run(y * g->drive, g, d);
         y = op1(&d->lp, g->lp_a, y);
         if (g->blend) {

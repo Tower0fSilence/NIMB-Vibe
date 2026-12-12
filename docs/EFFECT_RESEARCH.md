@@ -4419,7 +4419,10 @@ gates, per-pedal drive taper shaping (feedback-pot laws), pickup
 source-impedance volume interaction, germanium bias temperature wander,
 and extra hall diffusion. Implemented in v0.8.0: MT-2's fixed 4.9 kHz
 post scoop and spring drip excitation with transducer saturation.
-Still remaining: only fine spring-tank refinements, and the
+Implemented in v0.9.0: an FDN (feedback delay network) engine with
+Hadamard mixing for hall/plate-class modes, spring formant resonator +
+drip/crash refinements, and strike-triggered GLT capture. Still
+remaining: only fine spring-tank refinements, and the
 unpublished-internals ceilings noted per section (proprietary Boss/Line 6
 algorithms, SL-2 factory pattern data, DD-8's true footswitch gesture)
 where approximation is the limit. v0.9.0 additionally passed a full
