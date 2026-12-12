@@ -469,6 +469,7 @@ static void nimb_pool_free(uint16_t block)
 static void bank_clear_async(int16_t *ptr, uint32_t bytes)
 {
     uint32_t i;
+    if (bytes <= 32768u) { memset(ptr, 0, bytes); return; }   /* small banks: sync (no stale reads) */
     for (i = clr_head; i < clr_tail; i++)
         if (clr_q[i & (CLR_QN - 1u)].base == ptr) return;   /* already clearing */
     if (clr_tail - clr_head >= CLR_QN) { memset(ptr, 0, bytes); return; }
@@ -479,7 +480,7 @@ static void bank_clear_async(int16_t *ptr, uint32_t bytes)
 }
 static void bank_clear_pump(void)
 {
-    uint32_t budget = 8192u;   /* samples per tick */
+    uint32_t budget = 16384u;   /* samples per tick */
     while (budget && clr_head != clr_tail) {
         uint32_t idx = clr_head & (CLR_QN - 1u);
         uint32_t n = clr_q[idx].left < budget ? clr_q[idx].left : budget;
