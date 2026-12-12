@@ -4383,17 +4383,22 @@ several are one-liners. Tier 1 fixes headline knob laws catalogue-wide.
 Tier 2 is shared DSP primitives. Tier 3 is architecture (memory, rates,
 stereo). Per-effect detail lives in sections 3–7.
 
-**Implementation status (v0.2.0):** Tier 0 is implemented (Q15 envelope
+**Implementation status (v0.3.0):** Tier 0 is implemented (Q15 envelope
 units, AW-2/Mu-Tron remaps, tremolo/octave/ring laws, dead-knob wiring,
 DEM remap, PH-100 stages/presets, tap-flag removal), as is most of Tier 1
 (reverb Tone→per-comb damping + send-law mix, per-identity wet laws,
 chorus/vibrato rescaling to chip physics, DM-2 log clock law, gated/
 ducking retiming, SG-1 state machine) and the Tier-2 SVF core shared by
 MODFLT/AW-2/Mu-Tron/Cry Baby, per-side phaser laws, and the 63-tap Hilbert
-shifter. Remaining: the feedback-diode clipper primitives and oversampling
-upgrade (Tier 2, drive cluster), SL-2 pattern tables, and the Tier-3
-architecture items (bank growth, spring engine, shimmer pitch feedback,
-GRANREV polyphony, 48 kHz strips).
+shifter. Also implemented in v0.3.0: feedback-diode clipper structure +
+diode curve and per-topology drive spans (drive cluster), 4× clipper
+oversampling, SL-2 TYPE/VARIATION pattern tables with tempo law, mod-bank
+growth to 5644 samples (pre-delay to ~105 ms, RV7REV window to ~53 ms,
+DD5REV blocks to ~78 ms), pitch-feedback shimmer replacing the rectifier
+fold, fractional modulated reads + spring tank saturation/dispersion
+wobble, and 4-voice GRANREV polyphony with diffuser. Still remaining: a
+fully dispersive physical spring model, per-pedal measured drive-law
+tables beyond the topology spans, slew limiting, and 48 kHz strips.
 
 ### Tier 0 — correctness (dead or inverted controls)
 
