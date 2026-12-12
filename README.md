@@ -39,6 +39,11 @@ Vibrato, shimmer reverb, reverse delay and wah are in the catalogue as the
 VB-2, RV-6 SHIMMER, DD-5 REVERSE / RV-7 REVERSE and Cry Baby / Mu-Tron / AW-2
 slots.
 
+[`docs/EFFECT_RESEARCH.md`](docs/EFFECT_RESEARCH.md) is the deep-research
+record behind the catalogue: for every slot, the original hardware's topology
+and control laws, its signature quirks, an audit of our current DSP against
+them, and a ranked upgrade path toward more faithful reproductions.
+
 ## Controls (Vibe FM layout)
 
 House layout: six colour keys right of ENTER are the pages.
@@ -76,7 +81,7 @@ FM-1 desk.
 
 ## Building
 
-Needs the [VIBE FM SDK](https://thefirmwarehub.com/lab/) and Zig 0.13.0:
+Needs the VIBE FM SDK and Zig 0.13.0:
 
 ```sh
 sh tools/build.sh <this folder>          # -> build/nimb-vibe.wasm + .zip
