@@ -2660,7 +2660,10 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
                 g->mode == NIMB_FX_VZ63SPRING || g->mode == NIMB_FX_VZSPRING ||
                 g->mode == NIMB_FX_F6G15 ||
                 (g->mode >= NIMB_FX_TSPRSHORT && g->mode <= NIMB_FX_TSPRLONG)) ? 1u : 0u;
-            if (is_spring) feed = softclip(feed * 1.35f);   /* tank drive: transducer saturation */
+            if (is_spring) {
+                feed -= op1(&d->hp, 0.0118f, feed);   /* input transducer band edge ~90 Hz at 48 kHz */
+                feed = softclip(feed * 1.35f);        /* tank drive: transducer saturation */
+            }
             if (is_spring) {
                 /* Physical spring model: two dispersive delay lines in
                  * series (the tank's input/output springs, ~21 ms each at
@@ -2677,16 +2680,19 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
                 float fbg, sA, sB;
                 if (fr < 0.0f) fr = 0.0f;
                 else if (fr > 1.0f) fr = 1.0f;
-                fbg = 0.50f + 0.43f * fr;
+                {
+                    float an = feed > 0.0f ? feed : -feed;
+                    d->q[2] *= 0.9995f;
+                    if (an > 9000.0f && d->q[2] < 0.2f) d->q[2] = 1.0f;
+                }
+                fbg = (0.50f + 0.43f * fr) * (1.0f + 0.08f * d->q[2]);   /* crash: transient lifts recirculation */
+                if (fbg > 0.97f) fbg = 0.97f;
                 bank[wa] = q15_quant(feed + fbg * d->last, &f->qerr, c);
                 {
                     /* Drip excitation: a loud transient kicks the dispersion
                      * coefficients and they relax back (q[2] decay ~0.4 s) --
                      * the tank's transverse-wave chirp after hard hits. */
-                    float an = feed > 0.0f ? feed : -feed;
                     float ca, cb;
-                    d->q[2] *= 0.9995f;
-                    if (an > 9000.0f && d->q[2] < 0.2f) d->q[2] = 1.0f;
                     ca = -0.70f + d->q[2] * 0.45f;
                     cb = -0.30f + d->q[2] * 0.25f;
                     sA = (float)bank[(wa + 1u) % LA];

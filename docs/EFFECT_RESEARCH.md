@@ -4422,7 +4422,14 @@ post scoop and spring drip excitation with transducer saturation.
 Still remaining: only fine spring-tank refinements, and the
 unpublished-internals ceilings noted per section (proprietary Boss/Line 6
 algorithms, SL-2 factory pattern data, DD-8's true footswitch gesture)
-where approximation is the limit.
+where approximation is the limit. v0.9.0 additionally passed a full
+emulator verification suite: all-pages and per-page help screenshots,
+pads/touch/transport/panic/freeze/tap interactions, an all-104-effects
+sweep plus all-min/all-max param extremes for every effect (no silent
+or clipping slots beyond the by-design zero-gain cases), preset
+save/load round-trip, state persistence across restarts, 120 s
+stability, 44.1/48/96 kHz parity, and the browser-emulator server
+smoke test.
 
 ### Tier 0 — correctness (dead or inverted controls)
 
