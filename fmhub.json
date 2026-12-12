@@ -1,0 +1,9 @@
+{
+  "what": "Pocket-sized no-input mixing board for Vibe FM: four true-stereo feedback strips that become a stereo FX board when an input is connected. 104 effects per slot, endless feedback, built for harsh noise and drone.",
+  "author": "Tower0fSilence",
+  "kinds": ["other"],
+  "cheat": "https://github.com/Tower0fSilence/NIMB-Vibe/blob/main/docs/CHEATSHEET.md",
+  "image": "docs/card.png",
+  "color": "#FF8A1F",
+  "sounds": "none"
+}
