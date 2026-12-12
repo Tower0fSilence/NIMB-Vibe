@@ -4417,8 +4417,12 @@ loss + multi-tap pickup spring refinement, long banks for DD-5 reverse
 (200 ms blocks) and RV-7 reverse (~0.47 s window), SL-2 stereo dual-path
 gates, per-pedal drive taper shaping (feedback-pot laws), pickup
 source-impedance volume interaction, germanium bias temperature wander,
-and extra hall diffusion. Still remaining: fine spring-tank refinements
-and MT-2's second fixed post scoop at 4.9 kHz (minor).
+and extra hall diffusion. Implemented in v0.8.0: MT-2's fixed 4.9 kHz
+post scoop and spring drip excitation with transducer saturation.
+Still remaining: only fine spring-tank refinements, and the
+unpublished-internals ceilings noted per section (proprietary Boss/Line 6
+algorithms, SL-2 factory pattern data, DD-8's true footswitch gesture)
+where approximation is the limit.
 
 ### Tier 0 — correctness (dead or inverted controls)
 

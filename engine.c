@@ -317,6 +317,7 @@ static nimb_dirt_state_t dst[2][NIMB_CH][NIMB_SLOTS];
 static nimb_bq           dirt_eq[2][NIMB_CH][NIMB_SLOTS];
 static nimb_bq           dirt_tone2[2][NIMB_CH][NIMB_SLOTS];
 static nimb_bq           dirt_pre[2][NIMB_CH][NIMB_SLOTS];   /* fixed pre-clip networks (MT-2 gyrator) */
+static nimb_bq           dirt_post[2][NIMB_CH][NIMB_SLOTS];  /* fixed post-clip networks (MT-2 scoop) */
 
 /* Non-clipping inserts share one small control/state block per slot.  The
  * exact hardware mode is carried in `mode`; the parameters are the printed
@@ -2678,17 +2679,28 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
                 else if (fr > 1.0f) fr = 1.0f;
                 fbg = 0.50f + 0.43f * fr;
                 bank[wa] = q15_quant(feed + fbg * d->last, &f->qerr, c);
-                sA = (float)bank[(wa + 1u) % LA];
-                sA = ap1_run(&d->apz[4], -0.70f, sA);
-                sA = ap1_run(&d->apz[5], -0.30f, sA);
-                bank[LA + wb] = q15_quant(sA, &f->qerr, c);
-                sB = (float)bank[LA + ((wb + 1u) % LB)];
-                sB = ap1_run(&d->apz[6], -0.70f, sB);
-                sB = ap1_run(&d->apz[7], -0.30f, sB);
+                {
+                    /* Drip excitation: a loud transient kicks the dispersion
+                     * coefficients and they relax back (q[2] decay ~0.4 s) --
+                     * the tank's transverse-wave chirp after hard hits. */
+                    float an = feed > 0.0f ? feed : -feed;
+                    float ca, cb;
+                    d->q[2] *= 0.9995f;
+                    if (an > 9000.0f && d->q[2] < 0.2f) d->q[2] = 1.0f;
+                    ca = -0.70f + d->q[2] * 0.45f;
+                    cb = -0.30f + d->q[2] * 0.25f;
+                    sA = (float)bank[(wa + 1u) % LA];
+                    sA = ap1_run(&d->apz[4], ca, sA);
+                    sA = ap1_run(&d->apz[5], cb, sA);
+                    bank[LA + wb] = q15_quant(sA, &f->qerr, c);
+                    sB = (float)bank[LA + ((wb + 1u) % LB)];
+                    sB = ap1_run(&d->apz[6], ca, sB);
+                    sB = ap1_run(&d->apz[7], cb, sB);
+                }
                 d->q[0] += (0.004f + 0.5f * g->tone * g->tone) * (sB - d->q[0]);
                 d->q[1] += (0.004f + 0.5f * g->tone * g->tone) * (d->q[0] - d->q[1]);
                 d->last = d->q[1];
-                sum = (sB + 0.5f * sA + 0.35f * d->q[1]) * 4.0f;
+                sum = (softclip(sB * 1.1f) * 0.9f + 0.5f * sA + 0.35f * d->q[1]) * 4.0f;   /* pickup transducer saturation */
                 d->w[0] = (wa + 1u) % LA;
                 d->w[1] = (wb + 1u) % LB;
             } else
@@ -3100,6 +3112,7 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
     g->tone_a = 1.0f;                         /* flat (pass-through) until a model says otherwise */
     g->knee = 0.6f;
     g->asym = 0.0f;
+    bq_flat(&dirt_post[0][c][s]);
     g->post_hp_a = op1_a(0.0f);
     g->oct_hp_a = op1_a(0.0f);
     g->eq2_on = 0;
@@ -3211,6 +3224,7 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
          * theoretical +36) -- the Metal Zone's front-end character; runs
          * before the clipper in TOPO_HARD. */
         bq_peak_calc(&dirt_pre[0][c][s], 1000.0f, 10.0f);
+        bq_peak_calc(&dirt_post[0][c][s], 4900.0f, -6.0f);   /* fixed post-distortion scoop */
         /* MT-2 full panel (manual): DIST / LEVEL / HIGH / MIDDLE / BASS /
          * MID FREQ, every EQ band ±15 dB, mid sweep 200 Hz–5 kHz.  HIGH is
          * the tone2 shelf; BASS is a parallel 180 Hz one-pole shelf in the
@@ -3843,6 +3857,7 @@ static float dirt_process(uint32_t c, uint32_t s, float x, uint32_t side)
         y = ap1_colour(&d->ph_z[2], -0.85f, y);
     y = bq_run(&dirt_eq[side][c][s], y);
     if (g->eq2_on) y = bq_run(&dirt_tone2[side][c][s], y);
+    if (g->fx == NIMB_FX_METAL) y = bq_run(&dirt_post[side][c][s], y);
     return y * g->level;
 }
 
@@ -4328,7 +4343,8 @@ void nimb_engine_apply(const nimb_settings_t *s)
                 { dirt_config(c, sidx, want, s->ch[c].fxparam[sidx]);
                 dirt_eq[1][c][sidx] = dirt_eq[0][c][sidx];
                 dirt_tone2[1][c][sidx] = dirt_tone2[0][c][sidx];
-                dirt_pre[1][c][sidx] = dirt_pre[0][c][sidx]; }
+                dirt_pre[1][c][sidx] = dirt_pre[0][c][sidx];
+                dirt_post[1][c][sidx] = dirt_post[0][c][sidx]; }
             if (!same && want == NIMB_FX_PHASE)
                 phase_config(c, sidx, s->ch[c].fxparam[sidx]);
             for (side = 0; side < 2u; side++) if (changed || os_changed) {
@@ -4350,6 +4366,8 @@ void nimb_engine_apply(const nimb_settings_t *s)
                 dst[side][c][sidx].oct_dc = dst[side][c][sidx].oct_hp = dst[side][c][sidx].oct_bp = 0.0f;
                 dirt_eq[side][c][sidx].z1 = dirt_eq[side][c][sidx].z2 = 0.0f;
                 dirt_tone2[side][c][sidx].z1 = dirt_tone2[side][c][sidx].z2 = 0.0f;
+                dirt_post[side][c][sidx].z1 = dirt_post[side][c][sidx].z2 = 0.0f;
+                dirt_pre[side][c][sidx].z1 = dirt_pre[side][c][sidx].z2 = 0.0f;
             }
         }
 
