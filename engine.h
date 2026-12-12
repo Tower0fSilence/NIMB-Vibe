@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0
  * NIMB-101: the no-input feedback engine.
  *
- * The strips run at 32 kHz (NIMB_SRATE); the main output stays at the
+ * The strips run at 48 kHz (NIMB_SRATE, raised from 32 kHz for the Vibe
+ * host: wider bandwidth, same heard timescales via SRATE-relative laws);
+ * the main output stays at the
  * 44.1 kHz output rate (NIMB_RATE) via linear interpolation in the render
  * loop.  All loop state is quantised to signed 16-bit Q15 with dither and
  * first-order noise shaping, then scaled into signed Q23.
@@ -12,7 +14,7 @@
 #define NIMB_CH        4u
 #define NIMB_SLOTS     4u
 #define NIMB_RATE      44100u   /* main output rate */
-#define NIMB_SRATE     32000u   /* strip processing rate */
+#define NIMB_SRATE     48000u   /* strip processing rate */
 #define NIMB_Q15_MAX   32767
 #define NIMB_Q15_MIN   (-32768)
 #define NIMB_FX_PARAMS 8u

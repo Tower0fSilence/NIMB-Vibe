@@ -4396,9 +4396,13 @@ oversampling, SL-2 TYPE/VARIATION pattern tables with tempo law, mod-bank
 growth to 5644 samples (pre-delay to ~105 ms, RV7REV window to ~53 ms,
 DD5REV blocks to ~78 ms), pitch-feedback shimmer replacing the rectifier
 fold, fractional modulated reads + spring tank saturation/dispersion
-wobble, and 4-voice GRANREV polyphony with diffuser. Still remaining: a
-fully dispersive physical spring model, per-pedal measured drive-law
-tables beyond the topology spans, slew limiting, and 48 kHz strips.
+wobble, and 4-voice GRANREV polyphony with diffuser. Implemented in
+v0.4.0: per-pedal drive spans with slew limiting (LM308/741 rates in the
+oversampled clipper), dispersive allpass-in-feedback springs, and the
+48 kHz strip rate (SRATE-relative laws throughout; loop pitch and all
+timescales verified unchanged). Still remaining: a wave-equation physical
+spring tank model, and per-pedal measured transfer tables beyond the
+drive spans.
 
 ### Tier 0 — correctness (dead or inverted controls)
 
