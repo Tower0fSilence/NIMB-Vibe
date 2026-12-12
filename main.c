@@ -53,7 +53,23 @@ static uint16_t loop_prev[NIMB_CH];
 static uint8_t loop_frozen[NIMB_CH];
 static int shift_down;
 static int help_on;
-static volatile int32_t panic_on;
+static int32_t panic_on;   /* atomic: written by control flow, read by audio flow */
+static uint64_t panic_last_frame;
+static void say(const char *s);
+/* Debounced panic toggle: hosts/emulators can double-fire a button press
+ * (pointerdown + click mapped twice), which would toggle panic back off
+ * within the same click and read as "panic doesn't work". 300 ms guard. */
+static void panic_toggle(void)
+{
+    uint64_t now = vibe_frames();
+    if (now - panic_last_frame < (uint64_t)(g_sr * 0.3f)) return;
+    panic_last_frame = now;
+    {
+        int32_t v = __atomic_load_n(&panic_on, __ATOMIC_RELAXED) ? 0 : 1;
+        __atomic_store_n(&panic_on, v, __ATOMIC_RELAXED);
+        say(v ? "PANIC MUTE" : "PANIC OFF");
+    }
+}
 
 static uint32_t rnd_s = 0x9E3779B9u;
 static uint32_t xrnd(void)
@@ -715,7 +731,7 @@ static void soft_key(int k)
     }
     default: /* PG_GLOB */
         if (k == 0) tap_tempo();
-        else if (k == 1) { panic_on = !panic_on; say(panic_on ? "PANIC MUTE" : "PANIC OFF"); }
+        else if (k == 1) panic_toggle();
         else if (k == 2) save_state();
         else if (k == 3) { for (c = 0; c < NIMB_CH; c++) queue_strike(c, 100u); }
         else if (k == 4) help_on = !help_on;
@@ -866,8 +882,7 @@ void vibe_on_event(const vibe_event *e)
     /* Panic must always land, even if FOCUS is active: intercept STOP
      * before vf_event gets a chance to swallow button events. */
     if (e->type == VIBE_EV_BUTTON && e->id == VB_STOP && e->down) {
-        panic_on = !panic_on;
-        say(panic_on ? "PANIC MUTE" : "PANIC OFF");
+        panic_toggle();
         return;
     }
     int fid, r = vf_event(e, &fid);
@@ -961,11 +976,11 @@ void vibe_on_event(const vibe_event *e)
         }
         if (e->id >= VB_F1 && e->id <= VB_F6) { soft_key(e->id - VB_F1); return; }
         if (e->id == VB_PLAY || e->id == VB_ENTER || e->id == VB_DATA_PUSH) {
-            if (panic_on) { panic_on = 0; say("PANIC OFF"); }
+            if (__atomic_load_n(&panic_on, __ATOMIC_RELAXED)) { __atomic_store_n(&panic_on, 0, __ATOMIC_RELAXED); say("PANIC OFF"); }
             tap_tempo();
             return;
         }
-        if (e->id == VB_STOP) { panic_on = !panic_on; say(panic_on ? "PANIC MUTE" : "PANIC OFF"); return; }
+        if (e->id == VB_STOP) { panic_toggle(); return; }
         if (e->id == VB_REC) { save_state(); return; }
         if (e->id == VB_OCT_UP || e->id == VB_OCT_DOWN) {
             if (page == PG_MIX) mix_bank ^= 1;
@@ -1025,7 +1040,7 @@ void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames)
         nimb_engine_set_input(g_in, frames);
     } else nimb_engine_set_input(NULL, 0);
 
-    master = panic_on ? 0.0f : vibe_param_get(P_MASTER);
+    master = __atomic_load_n(&panic_on, __ATOMIC_RELAXED) ? 0.0f : vibe_param_get(P_MASTER);
     nimb_engine_render_f(g_mix, (uint32_t)frames, master);
     for (i = 0; i < frames; i++) {
         out_l[i] = g_mix[2 * i];
