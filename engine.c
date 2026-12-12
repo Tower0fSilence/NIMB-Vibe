@@ -5181,7 +5181,7 @@ static void render_core(float *dst_f, int32_t *dst_i, uint32_t n, float target)
         yr = bq_run(&out_lp[5], yr); yr = bq_run(&out_lp[6], yr);
         yr = bq_run(&out_lp[7], yr); yr = bq_run(&out_lp[8], yr);
         yr = bq_run(&out_lp[9], yr);
-        master_now += 0.01f * (target - master_now);
+        master_now += (target < master_now ? 0.08f : 0.01f) * (target - master_now);   /* fast cut down (panic), gentle rise */
         if (bad_float(yl) || bad_float(yr) || bad_float(master_now)) {
             watchdog_events++;
             nimb_engine_reset();
