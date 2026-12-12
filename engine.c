@@ -804,6 +804,11 @@ static float bq_run(nimb_bq *b, float x)
     float y = b->b0 * x + b->z1;
     b->z1 = b->b1 * x - b->a1 * y + b->z2;
     b->z2 = b->b2 * x - b->a2 * y;
+    if (y < 1e-15f && y > -1e-15f) {   /* flush denormals: long tails otherwise stall some hosts */
+        y = 0.0f;
+        if (b->z1 < 1e-15f && b->z1 > -1e-15f) b->z1 = 0.0f;
+        if (b->z2 < 1e-15f && b->z2 > -1e-15f) b->z2 = 0.0f;
+    }
     return y;
 }
 
@@ -1418,6 +1423,7 @@ void nimb_fx_defaults(uint8_t type, int8_t p[NIMB_FX_PARAMS])
 static float op1(float *z, float a, float x)
 {
     *z += a * (x - *z);
+    if (*z < 1e-15f && *z > -1e-15f) *z = 0.0f;
     return *z;
 }
 
@@ -1447,6 +1453,8 @@ static float ap1_run(float *z, float a, float x)
 {
     float y = a * x + *z;
     *z = x - a * y;
+    if (*z < 1e-15f && *z > -1e-15f) *z = 0.0f;
+    if (y < 1e-15f && y > -1e-15f) y = 0.0f;
     return y;
 }
 
@@ -5206,7 +5214,7 @@ static void render_core(float *dst_f, int32_t *dst_i, uint32_t n, float target)
         yr = bq_run(&out_lp[5], yr); yr = bq_run(&out_lp[6], yr);
         yr = bq_run(&out_lp[7], yr); yr = bq_run(&out_lp[8], yr);
         yr = bq_run(&out_lp[9], yr);
-        master_now += (target < master_now ? 0.08f : 0.01f) * (target - master_now);   /* fast cut down (panic), gentle rise */
+        master_now += (target < master_now ? 0.04f : 0.01f) * (target - master_now);   /* faster cut down (panic), gentle rise */
         if (bad_float(yl) || bad_float(yr) || bad_float(master_now)) {
             watchdog_events++;
             nimb_engine_reset();

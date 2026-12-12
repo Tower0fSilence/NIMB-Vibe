@@ -1430,7 +1430,68 @@ static void draw_global(void)
     }
 }
 
-void vibe_on_draw(uint16_t *fb)
+/* Draw caching: steady-state frames (no control or meter change worth
+ * showing) are a memcpy of the last frame instead of a full vg_* render.
+ * In the browser emulator the draw runs on the UI thread beside the audio
+ * worklet; cutting steady draw cost removes a whole class of contention
+ * crackle on slower machines.  The signature covers every dynamic element;
+ * LED rings/labels/pads still update every frame on the cached path. */
+static uint16_t fb_cache[480 * 320];
+static uint32_t fb_sig;
+static int fb_valid;
+static uint32_t draw_signature(void)
+{
+    uint32_t h = 2166136261u, i;
+    const uint8_t *lp = (const uint8_t *)&live;
+    const vibe_transport_info *tp = vibe_transport();
+    for (i = 0; i < (uint32_t)sizeof live; i++) { h ^= lp[i]; h *= 16777619u; }
+    h ^= (uint32_t)(page | (sel_ch << 3) | (sel_slot << 5) | (mix_bank << 7) |
+                    ((uint32_t)fx_mode << 8) | ((uint32_t)preset_sel << 10) |
+                    (help_on ? 1u << 12 : 0u) | ((uint32_t)fam_cur << 16));
+    if (__atomic_load_n(&panic_on, __ATOMIC_RELAXED)) h ^= 0x8000u;
+    for (i = 0; i < NIMB_CH; i++) {
+        float fg = nimb_engine_fx_gain(i);
+        uint32_t q = (uint32_t)(fg * 8.99f);
+        if (q > 8u) q = 8u;
+        h ^= q << (i * 4u);
+        if (mx_mute[i]) h ^= 0x100000u << i;
+        if (mx_solo[i]) h ^= 0x200000u << i;
+        if (loop_frozen[i]) h ^= 0x400000u << i;
+        if (user_has[i]) h ^= 0x800000u << i;
+    }
+    h ^= (uint32_t)(vibe_param_get(P_MASTER) * 64.0f) << 8;
+    h ^= nimb_engine_watchdog() * 2654435761u;
+    if (tp && tp->has) h ^= (uint32_t)tp->bpm ^ (tp->playing ? 0x80000000u : 0u);
+    if (vibe_frames() < toast_until) {
+        const char *p = toast;
+        while (*p) { h ^= (uint8_t)*p++; h *= 16777619u; }
+    }
+    return h;
+}
+static void draw_lights(void)
+{
+    struct encview ev[4];
+    int e;
+    uint32_t i;
+    for (e = 0; e < 4; e++) enc_info(e, &ev[e]);
+    for (e = 0; e < 4; e++) vibe_led_ring(VE_1 + e, ev[e].t, ev[e].bip);
+    for (e = 0; e < 6; e++) vibe_label(VB_F1 + e, FLAB[page][e]);
+    for (i = 0; i < PG_N; i++) {
+        vibe_label(VB_K1 + (int)i, PAGE_TAB[i]);
+        vibe_led_button(VB_K1 + (int)i, i == page ? 0xFF8A1Fu : 0x223044u, i == page ? 1.0f : 0.35f);
+    }
+    for (i = 0; i < 16u; i++) {
+        uint32_t col = 0x10131Cu;
+        float lvl = 0.25f;
+        if (i < 4u) { col = sel_ch == i ? 0xFF8A1Fu : 0x223044u; lvl = sel_ch == i ? 1.0f : 0.4f; }
+        else if (i < 8u) { col = mx_mute[i - 4u] ? 0xFF2040u : 0x1C2A3Au; lvl = mx_mute[i - 4u] ? 1.0f : 0.4f; }
+        else if (i < 12u) { col = 0xFF8A1Fu; lvl = 0.35f; }
+        else { col = sel_slot == i - 12u ? 0xFF3FA4u : 0x223044u; lvl = sel_slot == i - 12u ? 1.0f : 0.4f; }
+        vibe_led_pad((int)i, col, lvl);
+    }
+}
+
+static void draw_full(uint16_t *fb)
 {
     uint32_t i;
     vg_begin(fb);
@@ -1517,4 +1578,18 @@ void vibe_on_draw(uint16_t *fb)
         else { col = sel_slot == i - 12u ? 0xFF3FA4u : 0x223044u; lvl = sel_slot == i - 12u ? 1.0f : 0.4f; }
         vibe_led_pad((int)i, col, lvl);
     }
+}
+
+void vibe_on_draw(uint16_t *fb)
+{
+    uint32_t sig = draw_signature();
+    if (fb_valid && sig == fb_sig) {
+        memcpy(fb, fb_cache, sizeof fb_cache);
+        draw_lights();
+        return;
+    }
+    draw_full(fb);
+    memcpy(fb_cache, fb, sizeof fb_cache);
+    fb_sig = sig;
+    fb_valid = 1;
 }
