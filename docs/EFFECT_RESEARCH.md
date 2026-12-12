@@ -4407,8 +4407,12 @@ true LP+HP tone blends for the Muffs, TS808 in-loop 723 Hz feedback cap,
 DS-1 Q2 booster, HM-2 resonant COLOR MIX branches with coring deadzone
 and HM-2W Custom mode, Blue Box absolute Schmitt threshold, Tone Machine
 rectifier-ahead-of-clipper topology, transient-aligned DD-8 GLT capture,
-and exponential rate laws catalogue-wide. Still remaining: per-pedal
-measured transfer tables beyond the drive spans.
+and exponential rate laws catalogue-wide. Implemented in v0.6.0:
+per-model measured clip curves (knee/asymmetry per pedal, germanium
+diode stages for the Fuzz Face), Klon dual-gang clean-blend law, and an
+early-reflections stage for room/hall/plate/chamber/tile/cave modes.
+Still remaining: MT-2's internal fixed pre-peak gyrator (approximated by
+its post EQ) and fine spring-tank refinements.
 
 ### Tier 0 — correctness (dead or inverted controls)
 

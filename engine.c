@@ -278,6 +278,8 @@ typedef struct {
     float oct_hp_a;                 /* octave rectifier DC / fundamental reject */
     float ap_a[2];                  /* fixed all-pass phase colour of the model */
     float mix;                      /* fuzz tilt, octave amount, clean blend, ... */
+    float knee;                     /* hard-clipper knee fraction (measured per model) */
+    float asym;                     /* negative-half knee asymmetry */
     /* The phase shifter has its own LFO inside the insert.  It is an effect
      * control source, not a second oscillator voice or a synth engine. */
     float ph_rate, ph_depth, ph_res, ph_lo, ph_span;
@@ -2583,6 +2585,19 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
             feed = 0.25f * x + 0.75f * rev;
             feed *= 0.35f + 0.65f * d->env / (0.02f + d->env);
         }
+        {
+            /* Early reflections for room/hall/plate/chamber/tile identity:
+             * sparse taps (1.3..19 ms, mode-scaled) read from the bank tail
+             * line and summed into feed.  The line is written by the
+             * pre-delay branch for HOF2..VZ modes, or here for RV-6 modes. */
+            uint32_t er_on = (g->mode == NIMB_FX_RV6ROOM || g->mode == NIMB_FX_RV6HALL || g->mode == NIMB_FX_RV6PLATE ||
+                              (g->mode >= NIMB_FX_HOF2ROOM && g->mode <= NIMB_FX_HOF2CHURCH) ||
+                              (g->mode >= NIMB_FX_CTXROOM && g->mode <= NIMB_FX_CTXPLATE) ||
+                              g->mode == NIMB_FX_VZROOM || g->mode == NIMB_FX_VZCHAMBER ||
+                              g->mode == NIMB_FX_VZHALL || g->mode == NIMB_FX_VZPLATE ||
+                              g->mode == NIMB_FX_VZCAVE || g->mode == NIMB_FX_VZTILE) ? 1u : 0u;
+            uint32_t er_idx = 0;
+            int er_written = 0;
         if (g->mode >= NIMB_FX_HOF2ROOM && g->mode <= NIMB_FX_VZECHO && g->mode != NIMB_FX_VZOCTO) {
             /* Pre-delay (HOF2 PRE-DELAY / Context DELAY / Verbzilla TIME,
              * depth in samples, tap-scaled at apply): input delay line in
@@ -2593,9 +2608,36 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
             uint32_t idx, rp;
             if (n > plen - 8u) n = plen - 8u;
             idx = f->w % plen;
+            er_idx = idx; er_written = 1;
             rp = (idx + plen - (n % plen)) % plen;
             bank[4u * NIMB_REV_SLICE + idx] = q15_quant(x, &f->qerr, c);
             feed = (float)bank[4u * NIMB_REV_SLICE + rp];
+        }
+        else if (er_on) {
+            uint32_t plen2 = NIMB_MOD_SAMPLES - 4u * NIMB_REV_SLICE;
+            er_idx = f->w % plen2;
+            bank[4u * NIMB_REV_SLICE + er_idx] = q15_quant(x, &f->qerr, c);
+            er_written = 1;
+        }
+        if (er_on && er_written) {
+            static const float er_age[6] = { 0.0013f, 0.0027f, 0.0051f, 0.0089f, 0.013f, 0.019f };
+            static const float er_sgn[6] = { 1.0f, -0.7f, 1.0f, 0.7f, -0.5f, 0.4f };
+            uint32_t plen3 = NIMB_MOD_SAMPLES - 4u * NIMB_REV_SLICE;
+            float esc = 1.0f, er = 0.0f;
+            uint32_t k3;
+            if (g->mode == NIMB_FX_RV6ROOM || (g->mode >= NIMB_FX_HOF2ROOM && g->mode == NIMB_FX_HOF2ROOM) ||
+                (g->mode >= NIMB_FX_CTXROOM && g->mode <= NIMB_FX_CTXROOM) ||
+                g->mode == NIMB_FX_VZROOM || g->mode == NIMB_FX_VZTILE) esc = 0.7f;
+            else if (g->mode == NIMB_FX_VZCAVE || g->mode == NIMB_FX_CTXCATH) esc = 1.6f;
+            else if (g->mode == NIMB_FX_RV6HALL || g->mode == NIMB_FX_HOF2HALL || g->mode == NIMB_FX_HOF2CHURCH ||
+                     g->mode == NIMB_FX_CTXHALL || g->mode == NIMB_FX_VZHALL) esc = 1.3f;
+            for (k3 = 0; k3 < 6u; k3++) {
+                uint32_t age = (uint32_t)(er_age[k3] * esc * (float)NIMB_SRATE);
+                uint32_t ii = (er_idx + plen3 - (age % plen3)) % plen3;
+                er += er_sgn[k3] * (float)bank[4u * NIMB_REV_SLICE + ii];
+            }
+            feed += er * 0.16f;
+        }
         }
         if (g->mode == NIMB_FX_RV6SHIMMER || g->mode == NIMB_FX_VZOCTO)
             feed += d->last;   /* pitch-shifted tail feedback (set below) */
@@ -3038,6 +3080,8 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
     g->hp_a = op1_a(f->hp);
     g->lp_a = op1_a(f->lp > 0.0f ? f->lp : 12000.0f);
     g->tone_a = 1.0f;                         /* flat (pass-through) until a model says otherwise */
+    g->knee = 0.6f;
+    g->asym = 0.0f;
     g->post_hp_a = op1_a(0.0f);
     g->oct_hp_a = op1_a(0.0f);
     g->eq2_on = 0;
@@ -3069,12 +3113,13 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
         bq_highshelf_calc(&dirt_eq[0][c][s], 3200.0f, -12.0f + 24.0f * tone_u);
         break;
     case NIMB_FX_PONY:
-        /* Original Klon: GAIN / TREBLE / OUTPUT, with a fixed clean blend. */
+        /* Original Klon: GAIN / TREBLE / OUTPUT.  The clean blend is a
+         * dual-gang pot: clean share falls as gain rises (mix set below). */
         drive_u = u0; level_p = p[2]; tone_u = u1; phase_u = u1;
         g->hp_a = op1_a(400.0f);
         g->lp_a = op1_a(7000.0f);
         bq_highshelf_calc(&dirt_eq[0][c][s], 408.0f, -4.0f + 8.0f * tone_u);   /* noon ≈ neutral; the old +5 dB step at 408 Hz selected one tooth in stacks */
-        g->mix = 0.25f;
+        g->mix = 0.35f + 0.40f * drive_u;   /* dual-gang: clipped share follows GAIN */
         break;
     case NIMB_FX_OCD:
         /* OCD V2: DRIVE / TONE / VOLUME plus the real HP/LP toggle. */
@@ -3104,6 +3149,7 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
                      type == NIMB_FX_DISTP ? 4.0f : 1.0f);   /* OD-250 half: stack tooth selection */
         break;
     case NIMB_FX_RODENT:
+        g->knee = 0.55f; g->asym = 0.04f;   /* RAT: measured hard knee, slight Si asymmetry */
         /* RAT2: DISTORTION / FILTER / VOLUME.  The mid hump is fixed. */
         drive_u = u0; level_p = p[2]; tone_u = u1; phase_u = u1;
         g->hp_a = op1_a(60.0f);
@@ -3122,6 +3168,7 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
         g->tone_a = op1_a(320.0f);
         g->post_hp_a = op1_a(500.0f);   /* blend crossover: was 234/1063 Hz, whose deep mid dip starved loop teeth */
         g->blend = 1;
+        g->knee = 0.62f; g->asym = 0.10f;   /* DS-1: softer knee, Si-diode asymmetry */
         g->mix = tone_u;   /* TONE is the two-path blend (was: never set, stuck at 0.5) */
         bq_flat(&dirt_eq[0][c][s]);
         (void)notch;
@@ -3136,6 +3183,7 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
         g->hp_a = op1_a(180.0f);
         g->lp_a = op1_a(4200.0f);
         g->post_hp_a = op1_a(700.0f + (u1 - 0.5f) * 400.0f);
+        g->knee = 0.58f; g->asym = -0.08f;   /* HM-2 opamp stage: lopsided Si diodes */
         bq_peak_calc(&dirt_eq[0][c][s], 87.0f, -4.0f + 18.0f * u3 + (p[4] > 0 ? 3.0f : 0.0f));
         bq_peak_calc(&dirt_tone2[0][c][s], 1100.0f, -4.0f + 20.0f * u1 + (p[4] > 0 ? 3.0f : 0.0f));
         g->eq2_on = 1;
@@ -3145,6 +3193,7 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
          * MID FREQ, every EQ band ±15 dB, mid sweep 200 Hz–5 kHz.  HIGH is
          * the tone2 shelf; BASS is a parallel 180 Hz one-pole shelf in the
          * TOPO_HARD tail (g->mix is its throw, tone_a its coefficient). */
+        g->knee = 0.50f; g->asym = 0.05f;   /* MT-2: earlier, harder knee */
         drive_u = u0; level_p = p[1]; tone_u = u3; phase_u = u5;
         g->hp_a = op1_a(300.0f);
         g->lp_a = op1_a(5000.0f);
@@ -3197,7 +3246,7 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
         /* Original Arbiter Fuzz Face: FUZZ / VOLUME only; no TONE pot. */
         drive_u = u0; level_p = p[1]; phase_u = 0.5f;
         g->hp_a = op1_a(14.0f);
-        g->lp_a = op1_a(9000.0f);
+        g->lp_a = op1_a(6000.0f);   /* Miller capacitance rolls the Ge stages off earlier */
         g->post_hp_a = op1_a(31.0f);
         break;
     case NIMB_FX_PERC:
@@ -3477,20 +3526,26 @@ static float clip_stage(float s, const nimb_dirt_cfg_t *g)
             }
             s += b;
             a = fm_fabsf(s);
-            if (a <= 0.6f * lim) {
+            if (a <= g->knee * lim) {
                 y = s;
             } else {
-                /* tanh shoulder above the knee instead of a flat rail:
-                 * continuous value and slope at 0.6*lim, asymptote lim */
-                float u = (a - 0.6f * lim) / (0.4f * lim);
-                float m = lim * (0.6f + 0.4f * fm_tanhf(u));
-                y = s > 0.0f ? m : -m;
+                /* tanh shoulder above the (per-model) knee instead of a flat
+                 * rail: continuous value and slope at knee*lim, asymptote lim.
+                 * Negative half is scaled by the model's measured asymmetry. */
+                float u = (a - g->knee * lim) / ((1.0f - g->knee) * lim);
+                float m = lim * (g->knee + (1.0f - g->knee) * fm_tanhf(u));
+                y = s > 0.0f ? m : -m * (1.0f + g->asym);
             }
             return y - b;
         }
     case TOPO_SOFT:
         return softclip(s + g->bias * 24000.0f) - g->soft_bias;
     case TOPO_FUZZ:
+        if (g->fx == NIMB_FX_FF) {
+            /* Ge two-stage fuzz: exponential diode curves, lower knee. */
+            s = diode_clip(s + g->bias * 24000.0f) - diode_clip(g->bias * 24000.0f);
+            return diode_clip(s * 1.8f);
+        }
         s = softclip(s + g->bias * 24000.0f) - g->soft_bias;
         return softclip(s * 2.0f);
     case TOPO_PERC:
