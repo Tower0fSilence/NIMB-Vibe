@@ -4400,9 +4400,15 @@ wobble, and 4-voice GRANREV polyphony with diffuser. Implemented in
 v0.4.0: per-pedal drive spans with slew limiting (LM308/741 rates in the
 oversampled clipper), dispersive allpass-in-feedback springs, and the
 48 kHz strip rate (SRATE-relative laws throughout; loop pitch and all
-timescales verified unchanged). Still remaining: a wave-equation physical
-spring tank model, and per-pedal measured transfer tables beyond the
-drive spans.
+timescales verified unchanged). Implemented in v0.5.0: a two-line
+dispersive physical spring model (series dispersive lines with
+frequency-dependent loss, replacing the comb network for spring slots),
+true LP+HP tone blends for the Muffs, TS808 in-loop 723 Hz feedback cap,
+DS-1 Q2 booster, HM-2 resonant COLOR MIX branches with coring deadzone
+and HM-2W Custom mode, Blue Box absolute Schmitt threshold, Tone Machine
+rectifier-ahead-of-clipper topology, transient-aligned DD-8 GLT capture,
+and exponential rate laws catalogue-wide. Still remaining: per-pedal
+measured transfer tables beyond the drive spans.
 
 ### Tier 0 — correctness (dead or inverted controls)
 
