@@ -6,6 +6,8 @@ and drone. A native Vibe FM port of [NIMB-101](https://github.com/Tower0fSilence
 for the M-VAVE FM-1, rewritten for the bigger host: stereo everywhere, and each
 channel doubles as an FX board.
 
+![MIX page](docs/img/mix.png) ![FX page](docs/img/fx.png) ![LOOP page](docs/img/loop.png)
+
 ## The FX-board behaviour
 
 Each of the four channels watches its own audio input:
@@ -13,9 +15,9 @@ Each of the four channels watches its own audio input:
 - **Input present** (per-channel source select: stereo sum, L only, R only, or
   off): the channel stops looping and shapes the input through its four
   inserts, EQ, gain and pan — a stereo FX board.
-- **No input**: the channel feeds back its own 32 kHz Q15 loop, exactly like
-  NIMB-101 on the FM-1. The board noise, the inserts and the loop are the
-  instrument.
+- **No input**: the channel feeds back its own 48 kHz Q15 loop, exactly like
+  NIMB-101 on the FM-1 (at its higher strip rate). The board noise, the
+  inserts and the loop are the instrument.
 
 The changeover crossfades (a short hold covers gaps in the input), so plugging
 a guitar, synth or tape loop into a singing channel morphs it into a processor
