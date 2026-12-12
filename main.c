@@ -863,6 +863,13 @@ static void apply_param_change(int id, float v)
 
 void vibe_on_event(const vibe_event *e)
 {
+    /* Panic must always land, even if FOCUS is active: intercept STOP
+     * before vf_event gets a chance to swallow button events. */
+    if (e->type == VIBE_EV_BUTTON && e->id == VB_STOP && e->down) {
+        panic_on = !panic_on;
+        say(panic_on ? "PANIC MUTE" : "PANIC OFF");
+        return;
+    }
     int fid, r = vf_event(e, &fid);
     if (r != VF_NO) return;              /* FOCUS took it (VF_MOVED: a synthetic turn follows) */
 
@@ -953,7 +960,11 @@ void vibe_on_event(const vibe_event *e)
             return;
         }
         if (e->id >= VB_F1 && e->id <= VB_F6) { soft_key(e->id - VB_F1); return; }
-        if (e->id == VB_PLAY || e->id == VB_ENTER || e->id == VB_DATA_PUSH) { tap_tempo(); return; }
+        if (e->id == VB_PLAY || e->id == VB_ENTER || e->id == VB_DATA_PUSH) {
+            if (panic_on) { panic_on = 0; say("PANIC OFF"); }
+            tap_tempo();
+            return;
+        }
         if (e->id == VB_STOP) { panic_on = !panic_on; say(panic_on ? "PANIC MUTE" : "PANIC OFF"); return; }
         if (e->id == VB_REC) { save_state(); return; }
         if (e->id == VB_OCT_UP || e->id == VB_OCT_DOWN) {
