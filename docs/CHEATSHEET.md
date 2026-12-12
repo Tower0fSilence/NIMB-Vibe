@@ -1,7 +1,7 @@
 # NIMB-Vibe cheat sheet (v0.9.0)
 
 Pocket no-input mixing board · 4 true-stereo feedback strips · 104 effects/slot.
-Strips run at **48 kHz**; the host rate (44.1/48/96 kHz…) only changes the output resampler.
+Strips run at **32 kHz**; the host rate (44.1/48/96 kHz…) only changes the output resampler.
 
 ## First 30 seconds
 

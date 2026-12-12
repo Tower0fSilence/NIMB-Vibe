@@ -15,7 +15,7 @@ Each of the four channels watches its own audio input:
 - **Input present** (per-channel source select: stereo sum, L only, R only, or
   off): the channel stops looping and shapes the input through its four
   inserts, EQ, gain and pan — a stereo FX board.
-- **No input**: the channel feeds back its own 48 kHz Q15 loop, exactly like
+- **No input**: the channel feeds back its own 32 kHz Q15 loop, exactly like
   NIMB-101 on the FM-1 (at its higher strip rate). The board noise, the
   inserts and the loop are the instrument.
 
