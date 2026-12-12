@@ -902,10 +902,33 @@ void vibe_on_event(const vibe_event *e)
         apply_param_change(e->id, vibe_param_get(e->id));
         return;
     case VIBE_EV_NOTE:
-        if (e->down) queue_strike(sel_ch, (uint32_t)(e->value * 127.0f));
-        return;
-    case VIBE_EV_PAD:
+    case VIBE_EV_KEY: {
+        /* FM-1 key map: white keys are effect slots (C D E F G A B ->
+         * FX1..FX4 cycling), black keys select the channel (C# D# F# G# A#
+         * -> CH1..CH4 cycling).  Notes do not strike -- strikes live on
+         * pads 9-12 and the STRIKE soft keys.  KEY events (id 0..24 from C)
+         * take the same path for hosts that do not convert to notes. */
+        uint8_t pc;
         if (!e->down) return;
+        pc = (uint8_t)((e->type == VIBE_EV_KEY ? (uint32_t)e->id + 48u : (uint32_t)e->id) % 12u);
+        if (pc == 0u || pc == 2u || pc == 4u || pc == 5u || pc == 7u || pc == 9u || pc == 11u) {
+            static const uint8_t wsel[12] = { 0,255,1,255,2,3,255,4,255,5,255,6 };
+            char b[8];
+            sel_slot = (uint32_t)(wsel[pc] % 4u);
+            page = PG_FX;
+            fam_cur = fam_index_of(live.ch[sel_ch].fxtype[sel_slot]);
+            vg_itoa((int)sel_slot + 1, b);
+            say2("FX", b);
+        } else {
+            static const uint8_t bsel[12] = { 255,0,255,1,255,255,2,255,3,255,4,255 };
+            sel_ch = (uint32_t)(bsel[pc] % 4u);
+            vibe_param_set(P_MIXSEL, (float)(sel_ch + 1u));
+            if (page == PG_FX) fam_cur = fam_index_of(live.ch[sel_ch].fxtype[sel_slot]);
+        }
+        return;
+    }
+    case VIBE_EV_PAD:
+        if (!e->down || e->id >= 16u) return;   /* out-of-range ids (robustness fuzz) ignored */
         if (e->id < 4u) {
             sel_ch = e->id;
             vibe_param_set(P_MIXSEL, (float)(sel_ch + 1u));

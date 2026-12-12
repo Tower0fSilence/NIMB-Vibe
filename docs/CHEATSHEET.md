@@ -26,7 +26,8 @@ Strips run at **48 kHz**; the host rate (44.1/48/96 kHz…) only changes the out
 | HOME tap | Help overlay for the open page (host opens library on HOME held) |
 | RETURN | Close help, else back to MIX |
 | Pads 1–4 / 5–8 / 9–12 / 13–16 | Select channel / mute channel / strike channel / select slot (opens FX) |
-| Keys & MIDI notes | Strike the selected channel (velocity-sensitive) |
+| White keys (C D E F G A B) | **Select effect slot** FX1–FX4 (cycles) and open the FX page — FM-1 style, notes do not strike |
+| Black keys (C♯ D♯ F♯ G♯ A♯) | Select channel CH1–CH4 (cycles) |
 | Touch | Tab row = pages; MIX strips = channel; FX rows = slot; USER rows = preset; OUT rows = matrix row; drag encoder columns |
 
 ## The pages

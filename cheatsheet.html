@@ -1,0 +1,35 @@
+<!-- NIMB-Vibe cheat sheet: HTML fragment shown by the emulator/web player beside the
+     device. Styles: .cheat in vibe.css. Keep it short — it sits beside the device while you play. -->
+<h2>NIMB-VIBE <small>no-input mixing board · FX board</small></h2>
+<p class="dim">Four true-stereo feedback strips. No input = endless feedback loop, the board is the instrument. Input present = that channel becomes a stereo FX board. HOME = what every control does on the open page.</p>
+
+<h3>Colour keys = pages</h3>
+<table>
+  <tr><td><span class="k c" style="background:#FF8A1F">MIX</span></td><td>Channels: gain · out · pan · EQ · input source · mute/solo. Encoders bank 2 (F2/OCT±): mid · high · loop · input</td></tr>
+  <tr><td><span class="k c" style="background:#FF3FA4">FX</span></td><td>Insert slots &amp; effects: ENC1 catalogue · ENC2 family jump · ENC3 slot · MODE → real params (banks A/B)</td></tr>
+  <tr><td><span class="k c" style="background:#4FA8FF">LOOP</span></td><td>Loop length · drift depth/rate/mode. F1 FREEZE holds the captured loop</td></tr>
+  <tr><td><span class="k c" style="background:#3FE08A">OUT</span></td><td>4×4 monitor matrix row (sends only — never feedback). F1–F3: row presets</td></tr>
+  <tr><td><span class="k c" style="background:#B38CFF">USER</span></td><td>4 preset slots: F1 LOAD · F2 SAVE · F3 factory · F4 clear · F5 demo patch</td></tr>
+  <tr><td><span class="k c" style="background:#F5C93F">GLOBAL</span></td><td>Master · tempo · unit noise · oversampling · tap · panic · reset</td></tr>
+</table>
+<p class="dim">Encoders 1–4 = the four values above F1–F6. SHIFT+encoder = coarse ×6. A = channel, B = slot, DATA = channel / hold ENTER for FOCUS.</p>
+
+<h3>Keys, pads, transport</h3>
+<table>
+  <tr><td><span class="k">WHITE</span></td><td><b>Effect slots</b> FX1–FX4 (C D E F G A B cycle) — opens the FX page</td></tr>
+  <tr><td><span class="k">BLACK</span></td><td><b>Channel select</b> CH1–CH4 (C# D# F# G# A# cycle)</td></tr>
+  <tr><td><span class="k">PADS</span></td><td>1–4 channel · 5–8 mute · 9–12 <b>strike</b> · 13–16 slot</td></tr>
+  <tr><td><span class="k">PLAY</span></td><td>Tap tempo (also releases panic) · <span class="dim">ENTER does the same</span></td></tr>
+  <tr><td><span class="k">STOP</span></td><td><b>Panic mute</b> — exact silence; press again (or PLAY) to release</td></tr>
+  <tr><td><span class="k">REC</span></td><td>Save state now</td></tr>
+</table>
+
+<h3>FX-board mode &amp; tips</h3>
+<p>Per channel: selected source (SUM/L/R/OFF on MIX bank 2) above ≈−34 dBFS → FX board; below → feedback loop. Split one stereo feed across channels with L/R selects. Quiet input darkens (pickup model) — play louder for brightness. In the browser emulator the input is your mic: headphones on.</p>
+<table>
+  <tr><td><span class="k">SING</span></td><td>Loop gain = GAIN + EQ + loop length (not the matrix). Gain 0 = hiss only; ≈40–70 typically sings</td></tr>
+  <tr><td><span class="k">DRONE</span></td><td>Long loop + FREEZE + drift up; dirt → reverb/granular after it</td></tr>
+  <tr><td><span class="k">MATRIX</span></td><td>Monitor sends only, never feedback — zeroing a row fades audibility, MUTE freezes the loop itself</td></tr>
+  <tr><td><span class="k">TEMPO</span></td><td>Tap scales only hardware-tappable effects (PH-3, SL-2, delays…); others ignore it by design</td></tr>
+</table>
+<p class="dim">72 DAW parameters (incl. mix_1…4 level/pan/mute/solo). Files: state.nim4 + preset1–4.nim4. Full docs: docs/CHEATSHEET.md and docs/EFFECT_RESEARCH.md in the repo.</p>

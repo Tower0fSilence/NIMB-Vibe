@@ -90,7 +90,7 @@ static const float DRIFT_RATES[NIMB_DRIFT_RATES_N] = {
 };
 
 static uint8_t  nimb_fx_pool[NIMB_POOL_BYTES] __attribute__((aligned(4))) PLAT_POOL;
-static uint16_t nimb_pool_map[NIMB_POOL_BLKS];
+static uint16_t nimb_pool_map[NIMB_POOL_BLKS + 1u];   /* block ids are 1-based up to NIMB_POOL_BLKS */
 
 static nimb_settings_t cfg;
 
@@ -413,6 +413,14 @@ static uint32_t bpm_centi_of(const nimb_settings_t *s)
 
 /* ------------------------------------------------------------------ pool --- */
 
+/* Async bank-clear queue (see bank_clear_pump below): declared here so
+ * nimb_pool_free can cancel pending clears for a freed bank -- a stale
+ * entry would otherwise keep writing past a smaller realloc at the same
+ * base (and past the pool end for top-of-pool banks). */
+#define CLR_QN 40u
+static struct { int16_t *base; int16_t *cur; uint32_t left; } clr_q[CLR_QN];
+static uint32_t clr_head, clr_tail;
+
 /* Block ids are 1-based: 0 is the "unallocated" sentinel in nimb_fx_state_t. */
 static int nimb_pool_alloc(uint32_t bytes, uint16_t *out)
 {
@@ -438,6 +446,16 @@ static void nimb_pool_free(uint16_t block)
     uint32_t i;
     if (!block || block > NIMB_POOL_BLKS || nimb_pool_map[block] != block)
         return;
+    {
+        /* Cancel any pending async clear for this bank: the block may be
+         * realloc'd smaller (or not at all) and a stale entry would write
+         * past its new end. */
+        int16_t *base = (int16_t *)(nimb_fx_pool + ((uint32_t)block - 1u) * 256u);
+        uint32_t qi;
+        for (qi = clr_head; qi < clr_tail; qi++)
+            if (clr_q[qi & (CLR_QN - 1u)].base == base)
+                clr_q[qi & (CLR_QN - 1u)].left = 0u;
+    }
     for (i = block; i <= NIMB_POOL_BLKS && nimb_pool_map[i] == block; i++)
         nimb_pool_map[i] = 0u;
 }
@@ -448,9 +466,6 @@ static void nimb_pool_free(uint16_t block)
  * (apply/reset only ever run there, plus pre-audio init).  A stale read
  * for the few ticks a clear lags is inaudible (the bank is being written
  * before it is meaningfully read). */
-#define CLR_QN 40u
-static struct { int16_t *base; int16_t *cur; uint32_t left; } clr_q[CLR_QN];
-static uint32_t clr_head, clr_tail;
 static void bank_clear_async(int16_t *ptr, uint32_t bytes)
 {
     uint32_t i;
@@ -468,6 +483,15 @@ static void bank_clear_pump(void)
     while (budget && clr_head != clr_tail) {
         uint32_t idx = clr_head & (CLR_QN - 1u);
         uint32_t n = clr_q[idx].left < budget ? clr_q[idx].left : budget;
+        {
+            uint8_t *pool_end = nimb_fx_pool + NIMB_POOL_BYTES;
+            if ((uint8_t *)clr_q[idx].cur < nimb_fx_pool ||
+                (uint8_t *)(clr_q[idx].cur + n) > pool_end) {
+                clr_q[idx].left = 0u;   /* stale/out-of-range entry: drop it */
+                clr_head++;
+                continue;
+            }
+        }
         memset(clr_q[idx].cur, 0, (size_t)n * sizeof(int16_t));
         clr_q[idx].cur += n;
         clr_q[idx].left -= n;
