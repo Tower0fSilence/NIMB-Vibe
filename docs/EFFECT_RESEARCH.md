@@ -4411,8 +4411,14 @@ and exponential rate laws catalogue-wide. Implemented in v0.6.0:
 per-model measured clip curves (knee/asymmetry per pedal, germanium
 diode stages for the Fuzz Face), Klon dual-gang clean-blend law, and an
 early-reflections stage for room/hall/plate/chamber/tile/cave modes.
-Still remaining: MT-2's internal fixed pre-peak gyrator (approximated by
-its post EQ) and fine spring-tank refinements.
+Implemented in v0.7.0: MT-2 fixed pre-distortion gyrator peak + 105 Hz
+BASS gyrator with fixed scoop bias + parallel-HP HIGH shelf, two-pole
+loss + multi-tap pickup spring refinement, long banks for DD-5 reverse
+(200 ms blocks) and RV-7 reverse (~0.47 s window), SL-2 stereo dual-path
+gates, per-pedal drive taper shaping (feedback-pot laws), pickup
+source-impedance volume interaction, germanium bias temperature wander,
+and extra hall diffusion. Still remaining: fine spring-tank refinements
+and MT-2's second fixed post scoop at 4.9 kHz (minor).
 
 ### Tier 0 — correctness (dead or inverted controls)
 

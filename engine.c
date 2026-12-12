@@ -45,6 +45,8 @@
 #define NIMB_DLY_BYTES    (NIMB_DLY_SAMPLES * 2u)
 #define NIMB_DD8_SAMPLES  19200u                   /* 400 ms at NIMB_SRATE */
 #define NIMB_DD8_BYTES    (NIMB_DD8_SAMPLES * 2u)  /* 25,600 B = 100 pool blocks */
+#define NIMB_BIGREV_SAMPLES 48000u                  /* 1 s at NIMB_SRATE (RV-7 reverse window) */
+#define NIMB_BIGREV_BYTES   (NIMB_BIGREV_SAMPLES * 2u)
 
 /* The feedback-path delay is the digital equivalent of a desk limiter's
  * look-ahead line: short settings whistle high, long settings drone low.
@@ -314,6 +316,7 @@ static nimb_dirt_cfg_t   dcfg[NIMB_CH][NIMB_SLOTS];
 static nimb_dirt_state_t dst[2][NIMB_CH][NIMB_SLOTS];
 static nimb_bq           dirt_eq[2][NIMB_CH][NIMB_SLOTS];
 static nimb_bq           dirt_tone2[2][NIMB_CH][NIMB_SLOTS];
+static nimb_bq           dirt_pre[2][NIMB_CH][NIMB_SLOTS];   /* fixed pre-clip networks (MT-2 gyrator) */
 
 /* Non-clipping inserts share one small control/state block per slot.  The
  * exact hardware mode is carried in `mode`; the parameters are the printed
@@ -383,6 +386,9 @@ static const float *ext_in;
 static int       ext_frames;
 static float     ext_pos, ext_carry;
 static float     fx_level[NIMB_CH], fx_gain[NIMB_CH];
+static float     src_z[NIMB_CH][2];   /* pickup source-model LP states */
+static float     ge_wander;           /* slow common Ge bias wander (temperature), -1..1 */
+static uint32_t  ge_div;
 static uint32_t  fx_hang[NIMB_CH];
 static float     bus_x1[2], bus_y1[2];    /* one-state bus memory, per side */
 static uint32_t  watchdog_events;
@@ -1639,7 +1645,7 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
          * is deliberately short; no TEMPO/BPM value is persisted. */
         /* Two equal blocks must fit the shared 2,048-sample bank, so the
          * bounded window tops out at 1,024 samples (32 ms) per pass. */
-        g->line[0] = (uint16_t)(((64u + (uint32_t)(u2 * 3400.0f)) * NIMB_SRATE) / 44100u);
+        g->line[0] = (uint16_t)(((64u + (uint32_t)(u2 * 8700.0f)) * NIMB_SRATE) / 44100u);
         g->depth = 0.82f * u1;
         g->mix = u0;
         g->rate = (float)NIMB_SRATE / (float)g->line[0];
@@ -1785,8 +1791,8 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
             g->stages = 3u;
             /* The window occupies the fourth 512-sample bank; two halves of
              * at most 256 samples fit it and leave room for the crossfade. */
-            g->depth = (32.0f + u2 * 2300.0f) * ((float)NIMB_SRATE / 44100.0f);
-            if (g->depth > 2490.0f) g->depth = 2490.0f;
+            g->depth = (300.0f + u2 * 20000.0f) * ((float)NIMB_SRATE / 44100.0f);
+            if (g->depth > 22400.0f) g->depth = 22400.0f;
         } else if (type == NIMB_FX_F6G15) {
             /* DWELL, MIXER, TONE */
             g->extra = 0.90f + 0.099f * u0; g->mix = u1; g->tone = u2;
@@ -2233,6 +2239,7 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
         if (step >= steps) step = steps - 1u;
         si = (step + var) % 16u;
         if (var >= 8u) si = (var - step) % 16u;
+        if (side == 1u && (g->shape == 2u || g->shape == 3u)) si = (si + 8u) % 16u;   /* Dual: offset path on R */
         lvl = PAT[g->shape & 7u][si];
         if (phase < g->depth) {
             tgt = (float)lvl / 127.0f;
@@ -2552,7 +2559,7 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
             uint32_t play_off, rec_off;
             float rev, edge;
             if (n < 23u) n = 23u;
-            else if (n > 2550u) n = 2550u;
+            else if (n > 22400u) n = 22400u;
             if (!d->init) {
                 mod_write(f, c, 4u * NIMB_REV_SLICE, d->w[0], x, &f->qerr);
                 d->w[0]++;
@@ -2679,8 +2686,9 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
                 sB = ap1_run(&d->apz[6], -0.70f, sB);
                 sB = ap1_run(&d->apz[7], -0.30f, sB);
                 d->q[0] += (0.004f + 0.5f * g->tone * g->tone) * (sB - d->q[0]);
-                d->last = d->q[0];
-                sum = (sB + 0.5f * sA) * 4.0f;
+                d->q[1] += (0.004f + 0.5f * g->tone * g->tone) * (d->q[0] - d->q[1]);
+                d->last = d->q[1];
+                sum = (sB + 0.5f * sA + 0.35f * d->q[1]) * 4.0f;
                 d->w[0] = (wa + 1u) % LA;
                 d->w[1] = (wb + 1u) % LB;
             } else
@@ -2738,6 +2746,16 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
         {
             float a = g->d[0] != 0.0f ? g->d[0] : -0.68f;
             for (i = 0; i < 2u; i++) sum = ap1_run(&d->apz[i], a, sum);
+            if (!is_spring &&
+                (g->mode == NIMB_FX_RV6HALL || g->mode == NIMB_FX_RV6PLATE ||
+                 g->mode == NIMB_FX_HOF2HALL || g->mode == NIMB_FX_HOF2PLATE || g->mode == NIMB_FX_HOF2CHURCH ||
+                 g->mode == NIMB_FX_CTXHALL || g->mode == NIMB_FX_CTXCATH || g->mode == NIMB_FX_CTXPLATE ||
+                 g->mode == NIMB_FX_VZHALL || g->mode == NIMB_FX_VZPLATE || g->mode == NIMB_FX_VZCAVE)) {
+                /* Two more output allpasses: denser late diffusion for
+                 * hall/plate-class modes (cheap: one sample of state each). */
+                sum = ap1_run(&d->apz[4], -0.55f, sum);
+                sum = ap1_run(&d->apz[5], -0.38f, sum);
+            }
         }
         y = (g->mode == NIMB_FX_RV7REV ? (1.0f / 3.0f) : 0.25f) * sum;
         if (g->mode == NIMB_FX_HOF2LOFI) {
@@ -3189,6 +3207,10 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
         g->eq2_on = 1;
         break;
     case NIMB_FX_METAL:
+        /* Fixed pre-distortion gyrator peak ~1 kHz (loop-safe +10 dB of the
+         * theoretical +36) -- the Metal Zone's front-end character; runs
+         * before the clipper in TOPO_HARD. */
+        bq_peak_calc(&dirt_pre[0][c][s], 1000.0f, 10.0f);
         /* MT-2 full panel (manual): DIST / LEVEL / HIGH / MIDDLE / BASS /
          * MID FREQ, every EQ band ±15 dB, mid sweep 200 Hz–5 kHz.  HIGH is
          * the tone2 shelf; BASS is a parallel 180 Hz one-pole shelf in the
@@ -3199,10 +3221,12 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
         g->lp_a = op1_a(5000.0f);
         g->post_hp_a = op1_a(900.0f);
         g->tone_a = op1_a(180.0f);
-        g->mix = (u4 - 0.5f) * 1.7f;
+        g->post_hp_a = op1_a(2500.0f);          /* HIGH shelf one-pole (parallel HP below) */
+        g->oct_hp_a = (u2 - 0.5f) * 2.4f;       /* HIGH throw */
         fc = 200.0f * fm_exp2f(u5 * 4.64f);
         bq_peak_calc(&dirt_eq[0][c][s], fc, -15.0f + 30.0f * u3);
-        bq_highshelf_calc(&dirt_tone2[0][c][s], 4500.0f, (u2 - 0.5f) * 30.0f);
+        /* BASS: 105 Hz gyrator peak +-15 dB with the fixed post scoop bias */
+        bq_peak_calc(&dirt_tone2[0][c][s], 105.0f, -6.0f + (u4 - 0.5f) * 30.0f);
         g->eq2_on = 1;
         break;
     case NIMB_FX_GOLD:
@@ -3323,7 +3347,22 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
         case NIMB_FX_GOLD: dspan = 1.0f; break;        /* VOLUME only */
         default: break;
         }
-        g->drive = f->gain * fm_exp2f((drive_u - 0.5f) * dspan);
+        {
+            /* Taper shaping: feedback-gain pots (RAT/TS/Dist+/DS-1...) are
+             * resistance laws, not log tapers -- gain rises late in the knob
+             * travel.  gamma>1 bends the exponent; anchored at u=0.5. */
+            float dgamma = 1.0f;
+            float uu = drive_u < 0.0f ? 0.0f : drive_u > 1.0f ? 1.0f : drive_u;
+            switch (g->fx) {
+            case NIMB_FX_RODENT: dgamma = 1.6f; break;
+            case NIMB_FX_DISTP: case NIMB_FX_OD250: dgamma = 1.5f; break;
+            case NIMB_FX_DS1: dgamma = 1.4f; break;
+            case NIMB_FX_SCREAM: case NIMB_FX_PONY: case NIMB_FX_HM1: dgamma = 1.3f; break;
+            case NIMB_FX_METAL: case NIMB_FX_OCD: dgamma = 1.2f; break;
+            default: break;
+            }
+            g->drive = f->gain * fm_exp2f(dspan * (fm_powf(uu, dgamma) - fm_powf(0.5f, dgamma)));
+        }
         if (g->drive > 40.0f) g->drive = 40.0f;
         else if (g->drive < 0.05f) g->drive = 0.05f;
         /* Opamp slew limits (Q15 units/substep at 128 kHz, FS~12 V):
@@ -3542,16 +3581,19 @@ static float clip_stage(float s, const nimb_dirt_cfg_t *g)
         return softclip(s + g->bias * 24000.0f) - g->soft_bias;
     case TOPO_FUZZ:
         if (g->fx == NIMB_FX_FF) {
-            /* Ge two-stage fuzz: exponential diode curves, lower knee. */
-            s = diode_clip(s + g->bias * 24000.0f) - diode_clip(g->bias * 24000.0f);
+            /* Ge two-stage fuzz: exponential diode curves, lower knee; bias
+             * wanders slowly with the common temperature state. */
+            float be = g->bias * (1.0f + 0.35f * ge_wander);
+            s = diode_clip(s + be * 24000.0f) - diode_clip(g->bias * 24000.0f);
             return diode_clip(s * 1.8f);
         }
         s = softclip(s + g->bias * 24000.0f) - g->soft_bias;
         return softclip(s * 2.0f);
     case TOPO_PERC:
         /* PNP Ge into NPN Si: two cascaded, deliberately lopsided stages.
-         * The square term is the even-order "percolator" intermodulation. */
-        s = softclip(s + g->bias * 27200.0f) - g->soft_bias;
+         * The square term is the even-order "percolator" intermodulation.
+         * Ge bias wanders with temperature (common slow state). */
+        s = softclip(s + g->bias * (1.0f + 0.35f * ge_wander) * 27200.0f) - g->soft_bias;
         s = s * 1.7f + 0.22f * s * s / 32768.0f;
         return softclip(s);
     case TOPO_FUZZOP:
@@ -3668,6 +3710,7 @@ static float dirt_process(uint32_t c, uint32_t s, float x, uint32_t side)
             float dz = ay > 1800.0f ? ay - 1800.0f : 0.0f;
             y = (y < 0.0f ? -dz : dz) * 1.6f;
         }
+        if (g->fx == NIMB_FX_METAL) y = bq_run(&dirt_pre[side][c][s], y);
         y = clip_run(y * g->drive, g, d);
         y = op1(&d->lp, g->lp_a, y);
         if (g->blend) {
@@ -3679,9 +3722,10 @@ static float dirt_process(uint32_t c, uint32_t s, float x, uint32_t side)
             if (g->post_hp_a > 0.00001f)
                 y = y - op1(&d->tone_hp, g->post_hp_a, y);
             if (g->fx == NIMB_FX_METAL) {
-                /* BASS parallel shelf: tone state is the 180 Hz one-pole */
-                float lo = op1(&d->tone, g->tone_a, y);
-                y += g->mix * lo;
+                /* BASS is the 105 Hz peak on dirt_tone2 (applied after the
+                 * switch); HIGH is a parallel-HP shelf here. */
+                float hi = y - op1(&d->tone_hp, g->post_hp_a, y);
+                y += g->oct_hp_a * hi;
             } else {
                 y = op1(&d->tone, g->tone_a, y);
             }
@@ -4196,7 +4240,7 @@ void nimb_engine_apply(const nimb_settings_t *s)
                             uint32_t w = (uint32_t)((float)mcfg[c][sidx].line[0] * 120.0f / bpm_now);
                             uint32_t lo = want == NIMB_FX_DD5REV ? 46u : 23u;
                             if (w < lo) w = lo;
-                            else if (w > 3770u) w = 3770u;
+                            else if (w > 9550u) w = 9550u;
                             mcfg[c][sidx].line[0] = (uint16_t)w;
                         } else if ((want >= NIMB_FX_HOF2ROOM && want <= NIMB_FX_HOF2LOFI) ||
                                    (want >= NIMB_FX_CTXROOM && want <= NIMB_FX_CTXDELAY) ||
@@ -4206,28 +4250,37 @@ void nimb_engine_apply(const nimb_settings_t *s)
                              * scale inversely with tempo, bank limits kept. */
                             float d = mcfg[c][sidx].depth * 120.0f / bpm_now;
                             float lo = want == NIMB_FX_RV7REV ? 12.0f : 4.0f;
-                            float hi = want == NIMB_FX_RV7REV ? 2550.0f : (float)(NIMB_MOD_SAMPLES - 4u * NIMB_REV_SLICE - 100u);
+                            float hi = want == NIMB_FX_RV7REV ? 22400.0f : (float)(NIMB_MOD_SAMPLES - 4u * NIMB_REV_SLICE - 100u);
                             if (d < lo) d = lo;
                             else if (d > hi) d = hi;
                             mcfg[c][sidx].depth = d;
                         }
                     }
                 } else if (fam != MF_NONE) {
-                    if (fx[side][c][sidx].block && fx[side][c][sidx].kind != 2u) {
+                    /* Bank size by model: DD-5 reverse gets a DD-8-class bank
+                     * (200 ms blocks vs the old 78 ms), RV-7 reverse a 1 s bank
+                     * for its swell window.  Pool exhaustion hard-wires dry. */
+                    uint32_t bank_bytes = want == NIMB_FX_RV7REV ? NIMB_BIGREV_BYTES
+                                        : want == NIMB_FX_DD5REV ? NIMB_DD8_BYTES : NIMB_MOD_BYTES;
+                    uint16_t bank_kind = want == NIMB_FX_RV7REV ? 4u
+                                       : want == NIMB_FX_DD5REV ? 3u : 2u;
+                    uint16_t bank_len = want == NIMB_FX_RV7REV ? NIMB_BIGREV_SAMPLES
+                                      : want == NIMB_FX_DD5REV ? NIMB_DD8_SAMPLES : NIMB_MOD_SAMPLES;
+                    if (fx[side][c][sidx].block && fx[side][c][sidx].kind != bank_kind) {
                         nimb_pool_free(fx[side][c][sidx].block);
                         fx[side][c][sidx].block = 0;
                         fx[side][c][sidx].bank_ptr = NULL;
                     }
                     if (!fx[side][c][sidx].block) {
                         uint16_t blk;
-                        if (nimb_pool_alloc(NIMB_MOD_BYTES, &blk)) {
+                        if (nimb_pool_alloc(bank_bytes, &blk)) {
                             fx[side][c][sidx].block = blk;
                             fx[side][c][sidx].bank_ptr = (int16_t *)nimb_pool_ptr(blk);
-                            fx[side][c][sidx].len = NIMB_MOD_SAMPLES;
-                            fx[side][c][sidx].kind = 2u;
+                            fx[side][c][sidx].len = bank_len;
+                            fx[side][c][sidx].kind = bank_kind;
                             fx[side][c][sidx].w = 0;
                             fx[side][c][sidx].qerr = 0.0f;
-                            memset(nimb_pool_ptr(blk), 0, NIMB_MOD_BYTES);
+                            memset(nimb_pool_ptr(blk), 0, bank_bytes);
                         } else {
                             fx[side][c][sidx].block = 0xFFFFu;
                             fx[side][c][sidx].bank_ptr = NULL;
@@ -4241,7 +4294,7 @@ void nimb_engine_apply(const nimb_settings_t *s)
                             uint32_t w = (uint32_t)((float)mcfg[c][sidx].line[0] * 120.0f / bpm_now);
                             uint32_t lo = want == NIMB_FX_DD5REV ? 46u : 23u;
                             if (w < lo) w = lo;
-                            else if (w > 3770u) w = 3770u;
+                            else if (w > 9550u) w = 9550u;
                             mcfg[c][sidx].line[0] = (uint16_t)w;
                         } else if ((want >= NIMB_FX_HOF2ROOM && want <= NIMB_FX_HOF2LOFI) ||
                                    (want >= NIMB_FX_CTXROOM && want <= NIMB_FX_CTXDELAY) ||
@@ -4251,7 +4304,7 @@ void nimb_engine_apply(const nimb_settings_t *s)
                              * scale inversely with tempo, bank limits kept. */
                             float d = mcfg[c][sidx].depth * 120.0f / bpm_now;
                             float lo = want == NIMB_FX_RV7REV ? 12.0f : 4.0f;
-                            float hi = want == NIMB_FX_RV7REV ? 2550.0f : (float)(NIMB_MOD_SAMPLES - 4u * NIMB_REV_SLICE - 100u);
+                            float hi = want == NIMB_FX_RV7REV ? 22400.0f : (float)(NIMB_MOD_SAMPLES - 4u * NIMB_REV_SLICE - 100u);
                             if (d < lo) d = lo;
                             else if (d > hi) d = hi;
                             mcfg[c][sidx].depth = d;
@@ -4274,7 +4327,8 @@ void nimb_engine_apply(const nimb_settings_t *s)
             if (!same && nimb_fx_is_drive(want))
                 { dirt_config(c, sidx, want, s->ch[c].fxparam[sidx]);
                 dirt_eq[1][c][sidx] = dirt_eq[0][c][sidx];
-                dirt_tone2[1][c][sidx] = dirt_tone2[0][c][sidx]; }
+                dirt_tone2[1][c][sidx] = dirt_tone2[0][c][sidx];
+                dirt_pre[1][c][sidx] = dirt_pre[0][c][sidx]; }
             if (!same && want == NIMB_FX_PHASE)
                 phase_config(c, sidx, s->ch[c].fxparam[sidx]);
             for (side = 0; side < 2u; side++) if (changed || os_changed) {
@@ -4408,6 +4462,7 @@ void nimb_engine_reset(void)
             for (i = 0; i < NIMB_SLOTS; i++)
                 if (fx[side][c][i].block && fx[side][c][i].block != 0xFFFFu)
                     memset(nimb_pool_ptr(fx[side][c][i].block), 0,
+                           fx[side][c][i].kind == 4u ? NIMB_BIGREV_BYTES :
                            fx[side][c][i].kind == 3u ? NIMB_DD8_BYTES :
                            fx[side][c][i].kind == 2u ? NIMB_MOD_BYTES : NIMB_DLY_BYTES);
     memset(loop_mem, 0, sizeof loop_mem);
@@ -4682,6 +4737,19 @@ static void ext_sample(uint32_t c, float *el, float *er)
         else if (fx_hang[c]) fx_hang[c]--;
         fx_gain[c] += ((fx_hang[c] ? 1.0f : 0.0f) - fx_gain[c]) * 0.0006f;
     }
+    {
+        /* Pickup/volume interaction: a guitar's source impedance rises as
+         * its volume knob turns down, dulling the top end into the first
+         * insert.  Modelled as a level-tracked one-pole: quiet playing
+         * darkens (~900 Hz), loud playing opens (~7 kHz).  Only audible in
+         * FX-board mode (fx_gain), where the external path is heard. */
+        float corner = 900.0f + 6100.0f * (fx_level[c] > 0.17f ? 1.0f : fx_level[c] * 5.9f);
+        float ca = op1_a(corner);
+        src_z[c][0] += ca * (l - src_z[c][0]);
+        src_z[c][1] += ca * (r - src_z[c][1]);
+        l = src_z[c][0];
+        r = src_z[c][1];
+    }
     if (sel == 1u) { *el = l * 32767.0f; *er = l * 32767.0f; }
     else if (sel == 2u) { *el = r * 32767.0f; *er = r * 32767.0f; }
     else if (sel == 3u) { *el = 0.0f; *er = 0.0f; }
@@ -4696,6 +4764,12 @@ static void internal_tick(void)
 
     update_drift();
     update_evolve();
+    if ((++ge_div & 1023u) == 0u) {
+        float innov = (float)((int32_t)(chan_rnd(0) >> 16) - 32768) / 32768.0f;
+        ge_wander = 0.9995f * ge_wander + 0.0316f * innov;
+        if (ge_wander > 1.0f) ge_wander = 1.0f;
+        else if (ge_wander < -1.0f) ge_wander = -1.0f;
+    }
     ext_pos += (float)NIMB_SRATE / (float)g_out_rate;
 
     /* Hard isolation: a strip reads only its own loop and its own self send.
