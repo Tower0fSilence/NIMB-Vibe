@@ -493,10 +493,14 @@ static void loop_write(uint32_t c, uint32_t side, int16_t s)
 
 static uint16_t delay_len(int8_t p)
 {
-    /* Boss DM-2 repeat rate: about 20 ms at minimum and 300 ms at maximum.
-     * The control is a BBD clock rate, so the whole range is audible. */
-    uint32_t u = (uint32_t)((int32_t)p + 127) * 8960u / 254u;
-    return (uint16_t)(((640u + u) * 320u) / 441u);   /* 20..300 ms at NIMB_SRATE */
+    /* Boss DM-2 REPEAT RATE is the BBD clock: delay time is reciprocal in
+     * the pot rotation.  Log law 20..300 ms (882..13230 samples at 44.1 kHz,
+     * scaled to NIMB_SRATE).  The old linear law plus the 320/441 scale
+     * double-counted, giving a heard 14.5..217 ms. */
+    float u = (float)((int32_t)p + 127) / 254.0f;
+    float v = 882.0f * fm_exp2f(u * 3.9069f) * (320.0f / 441.0f);
+    if (v > (float)NIMB_DLY_SAMPLES) v = (float)NIMB_DLY_SAMPLES;
+    return (uint16_t)v;
 }
 
 static void delay_config(uint32_t c, nimb_fx_state_t *d, const int8_t p[4])
@@ -506,7 +510,7 @@ static void delay_config(uint32_t c, nimb_fx_state_t *d, const int8_t p[4])
         /* Tap tempo: the REPEAT RATE knob sets the time at 120 BPM;
          * tapping scales it (120/bpm), clamped to the BBD range. */
         uint32_t l2 = (uint32_t)((float)len * 120.0f / bpm_now);
-        if (l2 < 640u) l2 = 640u;
+        if (l2 < 640u) l2 = 640u;   /* 20 ms floor at NIMB_SRATE */
         else if (l2 > NIMB_DLY_SAMPLES) l2 = NIMB_DLY_SAMPLES;
         len = (uint16_t)l2;
     }
@@ -544,7 +548,7 @@ static float delay_process(uint32_t c, nimb_fx_state_t *d, float x)
         delay_write(d, d->w, q15_quant(put, &d->qerr, c));
     }
     if (++d->w >= d->len) d->w = 0;
-    return x + d->wet * (y - x);              /* stay floating until the loop write */
+    return x + d->wet * y;                    /* ECHO VOLUME is additive over unity dry */
 }
 
 /* ----------------------------------------------------------------- maths --- */
@@ -1044,17 +1048,17 @@ static const nimb_fx_info_t FX_INFO[NIMB_FX_N] = {
     [NIMB_FX_GCB95]   = { .name = "GCB95",   .pn = FXPN1("SWEEP"), .pd = FXPD1(0), .topo = TOPO_WAH },
     [NIMB_FX_CE2]     = { .tap = 1u, .name = "CE2",     .pn = FXPN2("RATE", "DEPTH"), .pd = FXPD2(0,0), .topo = TOPO_MODDELAY },
     [NIMB_FX_DEM]     = { .tap = 1u, .name = "DEM",     .pn = FXPN4("COLOR", "RANGE", "RATE", "FILTER MATRIX"), .pd = FXPD4(0,0,0,0), .topo = TOPO_MODDELAY },
-    [NIMB_FX_UV1]     = { .tap = 1u, .name = "UV1",     .pn = FXPN4("Speed", "Volume", "Intensity", "Chorus/Vibrato"), .pd = FXPD4(0,0,0,0), .topo = TOPO_MODDELAY },
-    [NIMB_FX_JHW3]    = { .tap = 1u, .name = "JHW3",    .pn = FXPN4("SPEED", "LEVEL", "DEPTH", "VIBE"), .pd = FXPD4(0,0,0,0), .topo = TOPO_MODDELAY },
+    [NIMB_FX_UV1]     = { .name = "UV1",     .pn = FXPN4("Speed", "Volume", "Intensity", "Chorus/Vibrato"), .pd = FXPD4(0,0,0,0), .topo = TOPO_MODDELAY },
+    [NIMB_FX_JHW3]    = { .name = "JHW3",    .pn = FXPN4("SPEED", "LEVEL", "DEPTH", "VIBE"), .pd = FXPD4(0,0,0,0), .topo = TOPO_MODDELAY },
     [NIMB_FX_OC2]     = { .name = "OC2",     .pn = FXPN3("DIRECT LEVEL", "OCT 1", "OCT 2"), .pd = FXPD3(0,0,0), .topo = TOPO_OCTDOWN },
     [NIMB_FX_NS2RED]  = { .name = "NS2RED",  .pn = FXPN2("THRESHOLD", "DECAY"), .pd = FXPD2(0,0), .topo = TOPO_GATE },
     /* ID 86 gap (deleted NS2MUTE). */
     [NIMB_FX_F6G15]   = { .name = "FENDER63", .pn = FXPN3("DWELL", "MIXER", "TONE"), .pd = FXPD3(0,0,0), .topo = TOPO_REVERB },
     [NIMB_FX_CE5]     = { .tap = 1u, .name = "CE5",     .pn = FXPN5("E.LEVEL", "RATE", "DEPTH", "HIGH FILTER", "LOW FILTER"), .pd = FXPD5(0,0,0,0,0), .topo = TOPO_MODDELAY },
-    [NIMB_FX_PH45]    = { .tap = 1u, .name = "PH45",    .pn = FXPN1("SPEED"), .pd = FXPD1(0), .topo = TOPO_PHASER2 },
-    [NIMB_FX_PH100]   = { .tap = 1u, .name = "PH100",   .pn = FXPN2("SPEED", "INTENSITY"), .pd = FXPD2(0,0), .topo = TOPO_PHASER2 },
-    [NIMB_FX_PN2]     = { .tap = 1u, .name = "PN2",     .pn = FXPN3("DEPTH", "RATE", "PAN/TREM"), .pd = FXPD3(0,0,0), .topo = TOPO_TREM },
-    [NIMB_FX_TR2]     = { .tap = 1u, .name = "TR2",     .pn = FXPN3("RATE", "DEPTH", "WAVE"), .pd = FXPD3(0,0,0), .topo = TOPO_TREM },
+    [NIMB_FX_PH45]    = { .name = "PH45",    .pn = FXPN1("SPEED"), .pd = FXPD1(0), .topo = TOPO_PHASER2 },
+    [NIMB_FX_PH100]   = { .name = "PH100",   .pn = FXPN2("SPEED", "INTENSITY"), .pd = FXPD2(0,0), .topo = TOPO_PHASER2 },
+    [NIMB_FX_PN2]     = { .name = "PN2",     .pn = FXPN3("DEPTH", "RATE", "PAN/TREM"), .pd = FXPD3(0,0,0), .topo = TOPO_TREM },
+    [NIMB_FX_TR2]     = { .name = "TR2",     .pn = FXPN3("RATE", "DEPTH", "WAVE"), .pd = FXPD3(0,0,0), .topo = TOPO_TREM },
     [NIMB_FX_VB2STD]  = { .tap = 1u, .name = "VB2STD",  .pn = FXPN4("RATE", "DEPTH", "RISE TIME", "MODE"), .pd = FXPD4(0,0,0,0), .topo = TOPO_MODDELAY },
     [NIMB_FX_VB2CUS]  = { .tap = 1u, .name = "VB2CUS",  .pn = FXPN4("RATE", "DEPTH", "RISE TIME", "MODE"), .pd = FXPD4(0,0,0,0), .topo = TOPO_MODDELAY },
     [NIMB_FX_TSPRSHORT] = { .tap = 1u, .name = "TSPRSHORT", .pn = FXPN7("MIX", "LEVEL", "DWELL", "TONE", "TREM DEPTH", "TREM RATE", "TREM TYPE"), .pd = FXPD7(0,0,0,0,-127,0,0), .topo = TOPO_REVERB },
@@ -1065,7 +1069,7 @@ static const nimb_fx_info_t FX_INFO[NIMB_FX_N] = {
 
     /* Evidence-gated append-only entries.  TEMPO, hidden setup switches and
      * trimmers are not part of the stored control sets. */
-    [NIMB_FX_SL2SLICER]  = { .tap = 1u, .name = "SL2SLICER",  .pn = FXPN6("TYPE", "VARIATION", "ATTACK", "DUTY", "BALANCE", "TEMPO"),
+    [NIMB_FX_SL2SLICER]  = { .name = "SL2SLICER",  .pn = FXPN6("TYPE", "VARIATION", "ATTACK", "DUTY", "BALANCE", "TEMPO"),
         .pd = FXPD6(0,0,0,0,64,90), .topo = TOPO_TREM },
     [NIMB_FX_SG1SLOWGEAR]= { .name = "SG1SLOWGEAR", .pn = FXPN2("Sens", "Attack"),
         .pd = FXPD2(64,0), .topo = TOPO_CLEAN },
@@ -1073,11 +1077,11 @@ static const nimb_fx_info_t FX_INFO[NIMB_FX_N] = {
         .pd = FXPD6(32,40,64,0,64,80), .topo = TOPO_MODDELAY },
     [NIMB_FX_MUTRON3]    = { .name = "MUTRON3",    .pn = FXPN5("MODE", "PEAK", "GAIN", "RANGE", "DRIVE"),
         .pd = FXPD5(0,0,48,0,0), .topo = TOPO_WAH },
-    [NIMB_FX_AW2]        = { .tap = 1u, .name = "AW2",        .pn = FXPN4("RATE", "DEPTH", "MANUAL", "SENS"),
+    [NIMB_FX_AW2]        = { .name = "AW2",        .pn = FXPN4("RATE", "DEPTH", "MANUAL", "SENS"),
         .pd = FXPD4(32,48,0,48), .topo = TOPO_WAH },
-    [NIMB_FX_SMALLSTONE] = { .tap = 1u, .name = "SMALLSTONE", .pn = FXPN2("RATE", "COLOR"),
+    [NIMB_FX_SMALLSTONE] = { .name = "SMALLSTONE", .pn = FXPN2("RATE", "COLOR"),
         .pd = FXPD2(32,40), .topo = TOPO_PHASER2 },
-    [NIMB_FX_PH2]        = { .tap = 1u, .name = "PH2",        .pn = FXPN4("RATE", "DEPTH", "RESONANCE", "MODE"),
+    [NIMB_FX_PH2]        = { .name = "PH2",        .pn = FXPN4("RATE", "DEPTH", "RESONANCE", "MODE"),
         .pd = FXPD4(32,64,32,0), .topo = TOPO_PHASER2 },
     [NIMB_FX_CE1]        = { .tap = 1u, .name = "CE1",        .pn = FXPN6("INPUT SENSITIVITY", "LEVEL CONTROL",
                                                             "CHORUS INTENSITY", "VIBRATO DEPTH",
@@ -1424,7 +1428,7 @@ static float phase_process(uint32_t c, uint32_t s, float x, uint32_t side)
     for (i = 0; i < NIMB_PHASE_STAGES; i++)
         x = ap1_run(&d->ph_z[i], d->ph_ap[i], x);
     d->ph_fb = x;
-    wet = 0.30f + 0.55f * g->ph_depth;
+    wet = 0.5f;   /* Phase 90 is a fixed 50/50 mix for full notches */
     return (1.0f - wet) * dry + wet * x;
 }
 
@@ -1642,20 +1646,25 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
     }
 
     if (g->family == MF_SWELL) {
-        /* SG-1 Sens sets the threshold at which the envelope opens; Attack is
-         * the rise coefficient.  There is no release or tempo control on the
-         * real two-knob pedal. */
-        g->drive = 0.002f + 0.045f * u0;
+        /* SG-1: SENS sets the normalised trigger threshold (a[0]; clockwise =
+         * more sensitive = lower threshold), ATTACK sets the swell time
+         * constant (a[1], tau 20 ms..0.7 s). */
+        g->drive = u0;
         g->rate = 0.002f + 0.060f * u1;
+        g->a[0] = 0.008f + 0.28f * (1.0f - u0);
+        g->a[1] = op1_a(1.0f / ((0.02f + u1 * u1 * 0.68f) * 6.2831853f));
         g->mix = 1.0f;
         return;
     }
 
     if (g->family == MF_WATER) {
-        /* Shallow Water's K-Field clock modulation is pseudo-random, not a
-         * cyclic LFO.  DAMP is the BBD output roll-off and LPG is the envelope
-         * gate that opens the wet path. */
-        g->line[0] = (uint16_t)(((96u + (uint32_t)(u2 * 160.0f)) * 320u) / 441u);
+        /* Shallow Water (K-Field): the BBD clock phase walks to stepped
+         * pseudo-random targets (RATE sets the step rate); DAMP slews that
+         * modulation CV (a[0] is the slew coefficient -- more DAMP, slower
+         * CV, not an output low-pass); LPG is a normalised envelope opening
+         * the wet path.  Base delay is a few dozen ms class: line[0] is
+         * 300..640 samples at NIMB_SRATE (9..20 ms), DEPTH sets the walk. */
+        g->line[0] = (uint16_t)(300u + (uint32_t)(u2 * 340.0f));
         g->rate = 0.3f + 14.7f * u0;
         g->depth = 0.15f + 0.65f * u2;
         g->tone = u1;
@@ -1663,20 +1672,37 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
         g->mix = u4;
         g->extra = 0.35f + 0.65f * u5;
         g->shape = 3u;
-        g->a[0] = op1_a(11000.0f - 9500.0f * g->tone);   /* cached: was per-sample */
+        g->a[0] = op1_a(30.0f * fm_exp2f(-u1 * 4.0f));
+        g->c[0] = op1_a(3200.0f);   /* fixed BBD-ish output bandwidth */
         return;
     }
 
     if (g->family == MF_AUTOWAH) {
-        /* MODE is LP/BP/HP on the original Mu-Tron III.  AW-2 has no MODE;
-         * its RATE/DEPTH/MANUAL/SENS control set is mapped by mode instead. */
-        g->tone = type == NIMB_FX_AW2 ? u2 : (p[0] < 0 ? 0.0f : p[0] > 0 ? 1.0f : 0.5f);
-        g->drive = type == NIMB_FX_AW2 ? 0.5f + 0.5f * u3 : u2;
-        g->rate = type == NIMB_FX_AW2 ? 0.1f + 11.9f * u0 : 0.05f + 0.75f * u1;
-        g->depth = type == NIMB_FX_AW2 ? u1 : (p[4] > 0 ? 0.85f : 0.55f);
-        g->extra = type == NIMB_FX_AW2 ? 0.0f : (p[3] > 0 ? 2600.0f : 1400.0f);
-        g->mix = 0.85f;
-        g->shape = 0u;
+        /* Mu-Tron III: MODE(p0) LP/BP/HP tap, PEAK(p1) resonance, GAIN(p2)
+         * detector drive (knee c[1]), RANGE(p3) sweep span (extra), DRIVE(p4)
+         * envelope up/down (shape: 1=up, 0=down).  AW-2: RATE(p0) is the LFO,
+         * DEPTH(p1) blends LFO into the sweep, MANUAL(p2) is the centre
+         * frequency (extra, Hz), SENS(p3) the detector knee (c[1]). */
+        if (type == NIMB_FX_AW2) {
+            g->tone = 0.5f;
+            g->drive = u3;
+            g->rate = 0.1f + 11.9f * u0;
+            g->depth = u1;
+            g->extra = 100.0f * fm_exp2f(u2 * 4.9f);
+            g->c[0] = 0.75f;
+            g->c[1] = 1800.0f * fm_exp2f(-u3 * 3.0f);
+            g->shape = 0u;
+        } else {
+            g->tone = p[0] < 0 ? 0.0f : p[0] > 0 ? 1.0f : 0.5f;
+            g->drive = u2;
+            g->rate = 0.25f;
+            g->depth = 0.0f;
+            g->c[0] = 0.25f + 0.70f * u1;
+            g->c[1] = 1800.0f * fm_exp2f(-(u2 - 0.5f) * 3.5f);
+            g->extra = p[3] > 0 ? 2600.0f : 1400.0f;
+            g->shape = p[4] > 0 ? 1u : 0u;
+        }
+        g->mix = 1.0f;
         return;
     }
 
@@ -1725,6 +1751,7 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
             g->mix = u0; g->depth = 8.0f + u1 * 264.0f;
             g->extra = 0.90f + 0.098f * u2;
             g->tone = 1.0f - u3; g->rate = 0.35f; g->drive = 1.0f;
+            g->c[1] = 0.004f * fm_exp2f(-u2 * 3.5f);   /* gated release coeff from DECAY */
         } else if (type >= NIMB_FX_VZ63SPRING && type <= NIMB_FX_VZECHO) {
             /* MIX, DECAY, TIME, TONE, TRAILS */
             g->mix = u0; g->extra = 0.90f + 0.099f * u1;
@@ -1809,6 +1836,7 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
              * (JHW-3): chorus mixes dry, vibrato is wet-only. */
             g->rate = type == NIMB_FX_UV1 ? 0.05f + 4.95f * u0 : 0.1f + 9.9f * u0;
             g->stages = 4u;
+            g->drive = u1;   /* VOLUME/LEVEL (was dead) */
             g->depth = u2; g->tone = 0.08f; g->shape = 4u;
             /* UV-1 photocells sweep lower/wider and lamp slower than the
              * modern JHW-3, so the two voices differ even at centre. */
@@ -1820,7 +1848,7 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
              * direction switch, FDBK the stored feedback. */
             g->rate = 0.1f + 9.9f * u0; g->stages = 8u;
             g->depth = 0.8f; g->tone = u1; g->mix = u3;
-            g->shape = p[2] < 0 ? 1u : p[2] > 0 ? 2u : 0u;
+            g->shape = p[2] > 120 ? 5u : p[2] < 0 ? 1u : p[2] > 0 ? 2u : 0u;   /* ST (top of throw) freezes */
             g->a[0] = 150.0f; g->a[1] = 5.0f;
         } else if (type == NIMB_FX_SMALLSTONE) {
             /* Current two-control reissue: COLOR raises the feedback/resonance.
@@ -1833,12 +1861,20 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
             /* Twelve-stage analogue phaser; MODE I/II is a stored switch. */
             g->rate = 0.05f + 19.95f * u0; g->stages = 12u;
             g->depth = u1; g->tone = u2; g->mix = 0.75f;
-            g->shape = p[3] > 0 ? 1u : 0u;
-            g->a[0] = 110.0f; g->a[1] = 5.8f;
+            g->shape = 0u;   /* MODE I/II is a voicing switch, not a saw LFO */
+            if (p[3] > 0) { g->a[0] = 90.0f; g->a[1] = 6.4f; }
+            else { g->a[0] = 110.0f; g->a[1] = 5.8f; }
         } else {
             g->rate = type == NIMB_FX_PH45 ? 0.1f + 7.9f * u0 : 0.1f + 11.9f * u0;
-            g->stages = type == NIMB_FX_PH45 ? 2u : 4u;
-            g->depth = type == NIMB_FX_PH100 ? 0.25f + 0.75f * u1 : 0.85f;
+            g->stages = type == NIMB_FX_PH45 ? 2u : 6u;   /* PH-100 hardware is 6 stages */
+            if (type == NIMB_FX_PH100) {
+                /* INTENSITY is a 4-position switch (waveform+depth presets),
+                 * not a continuous depth/mix scaling. */
+                static const float idepth[4] = { 0.35f, 0.55f, 0.75f, 0.95f };
+                uint32_t stp = (uint32_t)(u1 * 3.99f);
+                g->depth = idepth[stp];
+                g->shape = (uint8_t)stp;
+            } else g->depth = 0.85f;
             g->tone = 0.2f; g->mix = 0.70f;
             g->a[0] = type == NIMB_FX_PH45 ? 350.0f : 240.0f;
             g->a[1] = type == NIMB_FX_PH45 ? 3.6f : 4.6f;
@@ -1857,17 +1893,15 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
             /* RATE, DEPTH, RES, MANUAL */
             g->rate = 0.1f + 9.9f * u0; g->depth = u1;
             g->drive = u3 - 0.5f; g->mix = 0.55f;
-            g->extra = 0.15f + 0.55f * u2; g->tone = 0.55f; g->c[0] = 90.0f;
+            g->extra = 0.15f + 0.55f * u2; g->tone = 0.55f; g->c[0] = 35.0f;
             g->line[0] = 260u;
             if (type == NIMB_FX_BF3_ULTRA) {
-                /* Depth/sweep trimmed from 1.7/140: at centre defaults the
-                 * wide fast smear dropped every loop tooth below unity. */
                 g->depth *= 1.3f; g->line[0] = 170u;
-                g->extra = 0.30f + 0.50f * u2; g->c[0] = 130.0f; g->tone = 0.60f;
+                g->extra = 0.30f + 0.50f * u2; g->c[0] = 45.0f; g->tone = 0.60f;
             }
             if (type == NIMB_FX_BF3_GATEPAN) {
                 g->shape = 3; g->line[0] = 320u;
-                g->extra = 0.20f + 0.35f * u2; g->c[0] = 110.0f; g->tone = 0.50f;
+                g->extra = 0.20f + 0.35f * u2; g->c[0] = 40.0f; g->tone = 0.50f;
             }
         } else if (type >= NIMB_FX_L6_BARBER && type <= NIMB_FX_L6_DIM) {
             if (type == NIMB_FX_L6_TRICHR) {
@@ -1875,8 +1909,8 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
                 g->rate = 0.1f + 9.9f * u0; g->depth = (u1 + u2 + u3) / 3.0f;
                 g->stages = 3u; g->mix = u4;
                 g->a[0] = u1; g->a[1] = u2; g->a[2] = u3;
-                g->b[0] = 0.0f; g->b[1] = 130.0f; g->b[2] = -110.0f;
-                g->line[0] = 760u; g->extra = 0.15f; g->c[0] = 200.0f; g->tone = 0.35f;
+                g->b[0] = 0.0f; g->b[1] = 60.0f; g->b[2] = -50.0f;
+                g->line[0] = 760u; g->extra = 0.0f; g->c[0] = 90.0f; g->tone = 0.35f;
             } else if (type == NIMB_FX_L6_ROTDUM || type == NIMB_FX_L6_ROTHRN) {
                 /* Rotary drum/horn: pitch wobble plus the amplitude pulse of
                  * the rotating speaker (applied in the process). */
@@ -1887,49 +1921,69 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
                 g->tone = type == NIMB_FX_L6_ROTHRN ? 0.45f + 0.55f * u2
                                                     : 0.15f + 0.45f * u2;
                 g->drive = 0.5f + 0.5f * u3; g->mix = u4;
-                g->line[0] = 620u; g->extra = 0.12f + 0.25f * g->drive;
-                g->c[0] = 150.0f;
+                g->c[1] = u2;   /* ROTHRN: HORN DEPTH drives AM depth in process */
+                g->line[0] = 345u; g->extra = 0.05f;
+                g->c[0] = 110.0f;
             } else if (type == NIMB_FX_L6_DIM) {
                 /* Four switches select stage routes; stored, never split.
                  * No RATE control exists on the Dimension: fixed slow drift. */
-                g->stages = 1u + (p[0] > 0) + (p[1] > 0) + (p[2] > 0) + (p[3] > 0);
+                {
+                    uint32_t pc = (uint32_t)((p[0] > 0) + (p[1] > 0) + (p[2] > 0) + (p[3] > 0));
+                    g->stages = pc > 4u ? 4u : pc ? pc : 1u;   /* switches pick taps; <=4 voices ever run */
+                }
                 g->mix = u4; g->depth = 0.55f; g->rate = 0.6f;
+                g->a[0] = 0.55f; g->a[1] = 0.85f; g->a[2] = 0.35f; g->a[3] = 0.65f;
                 g->b[0] = 0.0f; g->b[1] = 90.0f; g->b[2] = -70.0f; g->b[3] = 140.0f;
-                g->line[0] = 880u; g->extra = 0.10f; g->c[0] = 120.0f; g->tone = 0.30f;
+                g->line[0] = 414u; g->extra = 0.0f; g->c[0] = 50.0f; g->tone = 0.30f;
             }
         } else if (type == NIMB_FX_CE2) {
-            /* CE-2: fixed ~16 ms BBD chorus, minimal regeneration. */
-            g->rate = 0.1f + 9.9f * u0; g->depth = u1; g->mix = 0.55f;
-            g->line[0] = 720u; g->extra = 0.12f; g->c[0] = 220.0f; g->tone = 0.35f;
+            /* CE-2: ~6 ms BBD centre (line is pre-320/441-scale: 276->200
+             * samples = 6.25 ms), +-40-sample sweep, no regeneration. */
+            g->rate = 0.1f + 9.9f * u0; g->depth = u1; g->mix = 0.45f;
+            g->line[0] = 276u; g->extra = 0.0f; g->c[0] = 40.0f; g->tone = 0.35f;
         } else if (type == NIMB_FX_DEM) {
-            /* Electric Mistress flanger: very short resonant comb. */
-            g->tone = u0; g->rate = 0.05f + 19.95f * u1; g->depth = u2;
+            /* Electric Mistress, correctly mapped: COLOR(p0) = feedback,
+             * RANGE(p1) = base delay (the frozen-comb tune), RATE(p2) = LFO
+             * rate, FILTER MATRIX(p3) = freeze the sweep at RANGE.  Depth
+             * is fixed by the circuit's clock swing. */
+            g->tone = 0.5f; g->rate = 0.05f + 11.95f * u2; g->depth = 0.55f;
             g->shape = p[3] > 0 ? 1u : 0u; g->mix = 0.60f;
-            g->line[0] = 200u; g->extra = 0.50f; g->c[0] = 120.0f;
+            g->line[0] = (uint16_t)(44u + (uint32_t)(u1 * 397u));
+            g->extra = 0.10f + 0.75f * u0; g->c[0] = 45.0f;
         } else if (type == NIMB_FX_CE5) {
+            /* CE-5: HIGH FILTER(p3) is the wet LP (tone->c[3] at config tail),
+             * LOW FILTER(p4) the wet HP (c[1]).  E.LEVEL(p0) is additive wet. */
             g->drive = u0; g->rate = 0.1f + 9.9f * u1; g->depth = u2;
-            g->tone = 0.5f * (u3 + u4); g->mix = 0.55f;
-            g->line[0] = 820u; g->extra = 0.18f; g->c[0] = 240.0f;
+            g->tone = u3; g->c[1] = op1_a(40.0f + 460.0f * u4); g->mix = 0.5f;
+            g->line[0] = 276u; g->extra = 0.0f; g->c[0] = 40.0f;
         } else if (type == NIMB_FX_CE1) {
             /* INPUT SENSITIVITY, LEVEL CONTROL, CHORUS INTENSITY, VIBRATO
-             * DEPTH, VIBRATO RATE and CHORUS/VIBRATO are the six real knobs. */
+             * DEPTH, VIBRATO RATE and CHORUS/VIBRATO are the six real knobs.
+             * Centres are the CE-1's ~2.8 ms BBD (line 124 -> 90 samples),
+             * swings +-45/+-35 samples -- the old 17-22 ms / +-260 settings
+             * deviated +-180..330 cents where the hardware moves +-25..60. */
             g->drive = (0.35f + 0.65f * u1) * (0.80f + 0.40f * u0);
             g->tone = 0.42f;
             if (p[5] > 0) {
                 g->rate = 0.1f + 9.9f * u4; g->depth = u3; g->mix = 0.82f;
-                g->line[0] = 750u; g->extra = 0.08f; g->c[0] = 200.0f;
+                g->shape = 1u;   /* vibrato position: wet-only in process */
+                g->line[0] = 124u; g->extra = 0.0f; g->c[0] = 35.0f;
             } else {
-                g->rate = 0.1f + 5.9f * u2; g->depth = 0.60f; g->mix = 0.55f;
-                g->line[0] = 950u; g->extra = 0.20f; g->c[0] = 260.0f;
+                g->rate = 0.1f + 5.9f * u2; g->depth = 0.35f + 0.65f * u2; g->mix = 0.55f;
+                g->shape = 0u;
+                g->line[0] = 124u; g->extra = 0.06f; g->c[0] = 45.0f;
             }
         } else {
-            /* VB-2W Standard and Custom are real voice slots.  MODE is the
-             * latch/unlatch/bypass footswitch and stays a stored control. */
+            /* VB-2W: ~4 ms centre (line 179 -> 130 samples), +-60 sweep.
+             * RISE TIME(p2) is now the depth-envelope attack (c[2]); the
+             * output is wet-only in process.  MODE(p3) latch/unlatch is a
+             * footswitch function the insert cannot express -- stored only. */
             g->rate = 0.05f + 9.95f * u0; g->depth = u1;
             g->drive = 0.4f + 0.6f * u2;
+            g->c[2] = op1_a(1.0f / ((0.05f + u2 * u2 * 1.95f) * 6.2831853f));
             g->shape = type == NIMB_FX_VB2CUS ? 1u : 0u;
             g->mix = p[3] == 0 ? 0.55f : 0.45f;
-            g->line[0] = 650u; g->extra = 0.10f; g->c[0] = 170.0f; g->tone = 0.60f;
+            g->line[0] = 179u; g->extra = 0.0f; g->c[0] = 60.0f; g->tone = 0.60f;
         }
     } else if (g->family == MF_RING) {
         if (type == NIMB_FX_L6_RING) {
@@ -1938,22 +1992,26 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
             g->c[0] = 40.0f + 1960.0f * u1;
             g->rate = 0.1f + 19.9f * u0;
             g->depth = 0.50f;                 /* fixed LFO amount */
-            g->shape = p[2] < 0 ? 1u : p[2] > 0 ? 2u : 0u;
-            g->tone = p[3] > 0 ? 1.0f : 0.0f; /* AM or FM */
+            g->c[1] = u2;                     /* SHAPE: continuous sine->square carrier morph */
+            g->tone = u3;                     /* AM/FM SELECT: continuous blend 0=AM, 1=FM */
             g->mix = u4;
         } else if (type == NIMB_FX_RM102) {
-            /* FREQUENCY, RATE, LFO AMOUNT, MIX, DRIVE, SQUARE-SINE, LO-HI */
-            g->c[0] = p[6] > 0 ? 18.0f + 2382.0f * u0 : 0.5f + 44.5f * u0;
-            g->rate = 0.1f + 19.9f * u1;      /* RATE is the internal LFO */
+            /* Moog MF-102: FREQUENCY (LO 0.6-80 Hz / HI 30 Hz-4 kHz by LO-HI),
+             * RATE is the internal LFO (0.1-25 Hz), LFO AMOUNT FM-sweeps the
+             * carrier by up to +-3 octaves, SQUARE-SINE selects the LFO wave
+             * (shape 6=square, 4=sine; the carrier itself stays sine). */
+            g->c[0] = p[6] > 0 ? 30.0f * fm_exp2f(u0 * 7.06f) : 0.6f * fm_exp2f(u0 * 7.06f);
+            g->rate = 0.1f * fm_exp2f(u1 * 7.97f);
             g->depth = u2;                    /* LFO AMOUNT */
             g->mix = u3; g->drive = u4;
-            g->shape = p[5] > 0 ? 1u : 0u;
-            g->tone = 0.0f;                   /* MF-102 is AM only */
+            g->shape = p[5] > 0 ? 6u : 4u;
+            g->tone = 0.0f;
         } else {
             /* VOLUME, MIX, LPF, FREQ, SQ/SI, HI/LO.  Randy's Revenge has no
              * LFO; its FREQ is the carrier and LPF is the tone control. */
             g->drive = u0; g->mix = u1; g->tone = u2 * 0.5f;
             g->c[0] = p[5] > 0 ? 18.0f + 2382.0f * u3 : 0.5f + 44.5f * u3;
+            g->c[1] = op1_a(300.0f + 11400.0f * g->tone);   /* wet LPF (was stored, never read) */
             g->shape = p[4] > 0 ? 1u : 0u;
             g->rate = 0.0f; g->depth = 0.0f;
         }
@@ -1962,9 +2020,12 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
         g->drive = u0; g->tone = u1;
         g->rate = 0.2f + 49.8f * u2; g->depth = 0.1f + 4.9f * u3;
     } else if (g->family == MF_GATE) {
-        /* NS-2 REDUCTION/MUTE split; THRESHOLD, DECAY stay stored. */
+        /* NS-2: THRESHOLD sets the normalised detector threshold (a[1]),
+         * DECAY the release tau 15..400 ms (a[0] release coefficient). */
         g->mode = type;
         g->drive = u0; g->rate = 0.02f + 0.98f * u1;
+        g->a[1] = 0.001f + 0.15f * u0 * u0;
+        g->a[0] = op1_a(1.0f / ((0.015f + u1 * u1 * 0.385f) * 6.2831853f));
         g->mix = 0.85f;
     } else if (g->family == MF_WAH) {
         /* GCB-95 SWEEP only; Q and range are fixed by the real inductor. */
@@ -1988,7 +2049,7 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
             g->rate = type == NIMB_FX_PN2 ? 0.1f + 9.9f * u1 : 0.1f + 11.9f * u0;
             g->depth = type == NIMB_FX_PN2 ? u0 : u1;
             if (type == NIMB_FX_PN2) g->shape = p[2] > 0 ? 1u : 0u;
-            else g->shape = p[2] < 0 ? 1u : p[2] > 0 ? 2u : 3u;
+            else { g->shape = 0u; g->c[0] = u2; }   /* TR-2 WAVE: continuous tri->square morph */
             g->mix = 1.0f;
         }
     }
@@ -2006,12 +2067,37 @@ static void mod_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIMB
      * (c[3] is unused by MF_DELAY; a[0] is unused by MF_COMP/MF_WAH.) */
     if (g->family == MF_DELAY)      g->c[3] = op1_a(1200.0f + 13800.0f * g->tone);
     else if (g->family == MF_COMP)  g->a[0] = op1_a(1800.0f + 11800.0f * g->tone);
-    else if (g->family == MF_WAH)   g->a[0] = op1_a(200.0f + 2600.0f * g->tone);
+    else if (g->family == MF_WAH)   g->a[0] = 80.0f * fm_exp2f(g->tone * 4.32f);   /* fc Hz: exp treadle law 80..1600 */
+}
+
+/* Shared 2-pole state-variable filter core for the wah/filter cluster
+ * (MODFLT, Mu-Tron III, AW-2, Cry Baby).  States: d->lp (low-pass),
+ * d->dc (band-pass).  tap: 0=LP, 1=BP, 2=HP.  The band state is soft-
+ * saturated OTA-style so high resonance approaches self-oscillation
+ * gracefully instead of exploding. */
+static float svf2_tick(nimb_mod_state_t *d, float x, float fc, float reso, uint32_t tap)
+{
+    float F = 2.0f * fm_sinf(3.14159265f * fc / (float)NIMB_SRATE);
+    float k, lp, hp, bp;
+    if (F > 1.8f) F = 1.8f;
+    else if (F < 0.01f) F = 0.01f;
+    k = 2.0f * (1.0f - reso);
+    if (k < 0.02f) k = 0.02f;
+    else if (k > 2.0f) k = 2.0f;
+    lp = d->lp + F * d->dc;
+    hp = x - lp - k * d->dc;
+    bp = d->dc + F * hp;
+    bp = softclip(bp);
+    d->lp = lp;
+    d->dc = bp;
+    return tap == 0u ? lp : tap == 2u ? hp : bp;
 }
 
 static float mod_lfo(const nimb_mod_cfg_t *g, nimb_mod_state_t *d)
 {
     float ph = d->phase;
+    if (g->shape == 5u) return 0.0f;                        /* frozen (Barber Pole ST) */
+    if (g->shape == 6u) return ph < 0.5f ? -1.0f : 1.0f;   /* square (MF-102 LFO) */
     if (g->shape == 1u) return ph * 2.0f - 1.0f;
     if (g->shape == 2u) return 1.0f - ph * 2.0f;
     if (g->shape == 4u) return fm_sinf(2.0f * (float)FM_PI * ph);   /* sine (Uni-Vibe lamp) */
@@ -2025,7 +2111,7 @@ static void mod_tick(nimb_mod_cfg_t *g, nimb_mod_state_t *d)
 {
     d->phase += g->rate / (float)NIMB_SRATE;
     while (d->phase >= 1.0f) d->phase -= 1.0f;
-    if (g->family != MF_FREQSH) {   /* freq shifter owns phase2 as its carrier */
+    if (g->family != MF_FREQSH && g->family != MF_RING) {   /* these own phase2 as carrier */
         d->phase2 += (g->rate * 0.498f) / (float)NIMB_SRATE;
         while (d->phase2 >= 1.0f) d->phase2 -= 1.0f;
     }
@@ -2105,66 +2191,73 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
     }
 
     if (g->family == MF_SWELL) {
-        /* SG-1: Sens is the envelope threshold, Attack its rise.  There is no
-         * release control on the real two-knob pedal, so the fall is fixed. */
-        float a = fm_fabsf(x);
-        float open = a / (a + g->drive * 0.08f + 0.0005f);
-        d->env += (open > d->env ? g->rate : 0.0009f) * (open - d->env);
-        d->gate += 0.06f * (d->env - d->gate);
-        return x * (0.02f + 0.98f * d->gate);
+        /* SG-1 state machine (normalised envelope): a threshold crossing
+         * latches a swell (tau from ATTACK); the gate then holds open while
+         * the envelope stays above a quarter of threshold, and only rearms
+         * after decaying below it -- the pedal's characteristic double-
+         * trigger leak.  Floor is near-silence, not the old always-open. */
+        float a = fm_fabsf(x) * (1.0f / 32768.0f);
+        float tgt, coeff;
+        d->env += (a > d->env ? 0.30f : 0.004f) * (a - d->env);
+        if (!d->w[0] && d->env > g->a[0]) d->w[0] = 1u;
+        else if (d->w[0] == 1u && d->gate > 0.95f) d->w[0] = 2u;
+        else if (d->w[0] == 2u && d->env < g->a[0] * 0.25f) d->w[0] = 0u;
+        tgt = d->w[0] ? 1.0f : 0.0f;
+        coeff = tgt > d->gate ? g->a[1] : 0.0004f;
+        d->gate += coeff * (tgt - d->gate);
+        return x * (0.015f + 0.985f * d->gate);
     }
 
     if (g->family == MF_WATER) {
-        /* Shallow Water: a pseudo-random K-Field-like clock walks a short BBD
-         * line, DAMP rolls its output off, LPG opens the wet path and VOLUME is
-         * the final level.  No tape echo timing or physical jumper is stored. */
-        uint32_t n = g->line[0] ? (uint32_t)g->line[0] : 128u;
-        float pos, a, dl;
+        /* Shallow Water (K-Field): stepped random targets (d->last) at the
+         * RATE interval, slewed by DAMP into the delay-time CV (d->gate);
+         * LPG opens the wet path from a normalised envelope (d->hp).  The
+         * old code re-randomised every sample (per-sample jitter) and made
+         * the wet term quadratic in Q15 units; both are gone. */
+        uint32_t n = g->line[0] ? (uint32_t)g->line[0] : 480u;
+        float pos, dl, wetn;
         if (!mod_bank(f)) return x;
-        if ((uint32_t)(d->phase * (float)NIMB_SRATE) != d->w[0]) {
-            d->w[0] = (uint32_t)(d->phase * (float)NIMB_SRATE);
-            d->gate = ((float)(int32_t)(chan_rnd(c) >> 16) / 32768.0f) * g->depth;
-        }
+        if (!d->w[1]) {
+            uint32_t iv = (uint32_t)((float)NIMB_SRATE / (g->rate > 0.05f ? g->rate : 0.05f));
+            iv = iv / 2u + (chan_rnd(c) % (iv + 1u));
+            d->w[1] = (uint16_t)(iv > 60000u ? 60000u : iv);
+            d->last = ((float)((int32_t)(chan_rnd(c) >> 16) - 32768) / 32768.0f) * g->depth;
+        } else d->w[1]--;
+        d->gate += g->a[0] * (d->last - d->gate);
         pos = (float)n * 0.5f + d->gate * (float)n * 0.16f;
         dl = mod_read_age_len(f, n, pos);
-        a = g->a[0];
-        d->lp += a * (dl - d->lp);
-        d->hp += 0.05f * (fm_fabsf(d->lp) - d->hp);
-        mod_write(f, c, 0, f->w % n, x + 0.32f * d->lp, &f->qerr);
+        d->lp += g->c[0] * (dl - d->lp);
+        d->hp += 0.05f * (fm_fabsf(d->lp) * (1.0f / 32768.0f) - d->hp);
+        mod_write(f, c, 0, f->w % n, x + 0.08f * d->lp, &f->qerr);
         f->w = (uint16_t)((f->w + 1u) % n);
-        wet = d->hp * g->drive;
-        return (x + g->mix * (d->lp * wet - x)) * (0.35f + 0.65f * g->extra);
+        wetn = d->hp * g->drive;
+        if (wetn > 1.5f) wetn = 1.5f;
+        return (x + g->mix * (d->lp * wetn - x)) * (0.35f + 0.65f * g->extra);
     }
 
     if (g->family == MF_AUTOWAH) {
-        /* Mu-Tron III MODE is LP/BP/HP, RANGE sets the sweep and DRIVE is the
-         * up/down envelope direction.  AW-2's MANUAL/SENS share the same voice
-         * with its own rate and depth. */
+        /* Envelope -> cutoff through the shared 2-pole SVF core.  AW-2:
+         * MANUAL is the centre, SENS the detector knee, RATE the LFO and
+         * DEPTH blends LFO sweep against envelope sweep.  Mu-Tron III:
+         * PEAK sets resonance (c[0]), GAIN the detector knee (c[1]),
+         * DRIVE the up/down direction (shape). */
         float a = fm_fabsf(x);
-        float fc, k, band, y2;
-        d->env += (a > d->env ? g->rate : 0.0025f) * (a - d->env);
-        {
-            /* The envelope is an absolute level; normalise it before it
-             * becomes a cutoff, and let the AW-2's RATE LFO ride on top of
-             * the touch response (its RATE knob was previously inert). */
-            float en = d->env / (d->env + 1800.0f);
-            if (g->mode == NIMB_FX_AW2) {
-                en += lfo * 0.30f * g->depth;
-                if (g->drive < 0.55f) en = 1.0f - en;
-                if (en < 0.0f) en = 0.0f;
-                else if (en > 1.0f) en = 1.0f;
-            }
+        float fc, en, y2;
+        uint32_t tap;
+        d->env += (a > d->env ? (g->mode == NIMB_FX_AW2 ? 0.30f : g->rate) : 0.0025f) * (a - d->env);
+        en = d->env / (d->env + g->c[1]);
+        if (g->mode == NIMB_FX_AW2) {
+            float sweep = en * 0.65f + (0.5f + 0.5f * lfo) * g->depth * 0.70f;
+            fc = g->extra * fm_exp2f((sweep - 0.45f) * 2.2f);
+            tap = 1u;
+        } else {
+            if (!g->shape) en = 1.0f - en;
             fc = 120.0f + g->extra * (0.18f + 0.82f * en);
+            tap = g->tone < 0.25f ? 0u : g->tone > 0.75f ? 2u : 1u;
         }
-        if (fc > 6000.0f) fc = 6000.0f;
-        k = op1_a(fc);
-        d->lp += k * (x - d->lp - (0.45f + 0.35f * g->depth) * d->hp);
-        d->hp = x - d->lp;
-        d->dc += 0.03f * (d->hp - d->dc);
-        band = d->hp - d->dc;
-        if (g->tone < 0.25f) y2 = d->lp;
-        else if (g->tone > 0.75f) y2 = d->hp;
-        else y2 = band;
+        if (fc > 7000.0f) fc = 7000.0f;
+        else if (fc < 40.0f) fc = 40.0f;
+        y2 = svf2_tick(d, x, fc, g->c[0], tap);
         return x + g->mix * (y2 - x);
     }
 
@@ -2174,31 +2267,49 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
          * PH-3 STEP quantises the sweep to eight held positions. */
         float lo = g->a[0] > 0.0f ? g->a[0] : 180.0f;
         float span = g->a[1] > 0.0f ? g->a[1] : 5.4f;
-        float lf = lfo * (0.35f + 0.65f * g->depth);
+        float lf = lfo * g->depth;   /* DEPTH is sweep width only */
+        if (g->mode == NIMB_FX_UV1 || g->mode == NIMB_FX_JHW3) {
+            /* Lamp+LDR lag: asymmetric smoothing of the sine LFO. */
+            d->dc += (lf > d->dc ? 0.0018f : 0.006f) * (lf - d->dc);
+            lf = d->dc;
+        }
         if (g->mode == NIMB_FX_PH3_STEP) {
             uint32_t q = (uint32_t)((0.5f + 0.5f * lf) * 8.0f);
             if (q > 7u) q = 7u;
             lf = (((float)q + 0.5f) / 8.0f) * 2.0f - 1.0f;
         }
         if ((d->phase2 - g->rate * 0.0f) >= 0.0f && ((uint32_t)(d->phase * 64.0f) % 8u) == 0u) {
+            float smooth = g->mode == NIMB_FX_PH3_STEP ? 1.0f : 0.25f;
             for (i = 0; i < g->stages && i < 12u; i++) {
                 /* Higher stage counts stagger wider, so 8/10/12-stage sweeps
-                 * notch at audibly different densities, not just deeper. */
-                float stag = g->stages > 6u ? 0.18f : 0.12f;
-                float fc = lo * fm_exp2f((0.18f + 0.72f * (0.5f + 0.5f * lf)) * span +
-                                         ((float)i - 0.5f * (float)g->stages) * stag);
-                float a = phase_ap_a(fc) * (0.60f + 0.34f * g->tone);
-                d->ap[i] += 0.25f * (a - d->ap[i]);
+                 * notch at audibly different densities, not just deeper.
+                 * Uni-Vibe stages stagger wildly (Keen's cap ratios). */
+                float stag, fc, a;
+                if (g->mode == NIMB_FX_UV1 || g->mode == NIMB_FX_JHW3) {
+                    static const float uoff[4] = { -1.7f, -0.5f, 0.6f, 1.8f };
+                    stag = uoff[i & 3u];
+                } else stag = ((float)i - 0.5f * (float)g->stages) * (g->stages > 6u ? 0.18f : 0.12f);
+                fc = lo * fm_exp2f((0.18f + 0.72f * (0.5f + 0.5f * lf)) * span + stag);
+                a = phase_ap_a(fc);   /* RES is feedback (below), not a coefficient scale */
+                d->ap[i] += smooth * (a - d->ap[i]);
             }
         }
-        y = x + g->tone * 0.20f * d->last;
+        y = x + g->tone * 0.50f * d->last;   /* RES: signal feedback around the chain */
         for (i = 0; i < g->stages && i < 12u; i++)
             y = ap1_run(&d->apz[i], d->ap[i], y);
         d->last = y;
-        wet = 0.25f + 0.60f * g->depth;
-        if ((g->mode == NIMB_FX_UV1 || g->mode == NIMB_FX_JHW3) && g->mix > 0.8f)
-            wet = 0.92f;   /* Uni-Vibe vibrato position is wet-only */
-        return (1.0f - wet) * x + wet * y;
+        /* Mix is the designed ratio per unit, not a depth side-effect:
+         * full notches at ~50/50 for the MXR/EHX one-knob units. */
+        wet = 0.5f;
+        if (g->mode >= NIMB_FX_PH3_4 && g->mode <= NIMB_FX_PH3_STEP) wet = g->mix;
+        else if (g->mode == NIMB_FX_L6_BARBER) wet = g->mix;   /* MIX knob (was dead) */
+        else if (g->mode == NIMB_FX_PH2) wet = g->mix;
+        else if (g->mode == NIMB_FX_UV1 || g->mode == NIMB_FX_JHW3)
+            wet = g->mix > 0.8f ? 0.92f : 0.5f;   /* chorus 50/50, vibrato wet-only */
+        y = (1.0f - wet) * x + wet * y;
+        if (g->mode == NIMB_FX_UV1 || g->mode == NIMB_FX_JHW3)
+            y *= 0.35f + 1.3f * g->drive;   /* VOLUME/LEVEL (was dead) */
+        return y;
     }
 
     if (g->family == MF_GLT) {
@@ -2215,7 +2326,7 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
         mod_write(f, c, 0, idx, put, &f->qerr);
         if (++f->w >= n) f->w = 0;
         wet = g->mix;
-        return x + wet * (y - x);
+        return x + wet * y;   /* E.LEVEL additive over unity dry */
     }
 
     if (g->family == MF_REVDLY) {
@@ -2254,7 +2365,7 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
             d->w[0] = 0u;
         } else d->w[2]--;
         wet = g->mix;
-        return (1.0f - wet) * x + wet * d->lp;
+        return x + wet * d->lp;   /* DD-5 reverse never kills dry (DD-6+ does) */
     }
 
     if (g->family == MF_DELAY) {
@@ -2275,9 +2386,26 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
         if (!bank) return x;
         if (voices > 4u) voices = 4u;
         wpos = f->w;   /* maintained below NIMB_MOD_SAMPLES (see mod_read_age_len) */
+        {
+            /* VB-2 RISE TIME: depth envelope attacks toward 1 after the
+             * voice (re)configures; DEM FILTER MATRIX freezes the sweep. */
+            float lfo_use = (g->mode == NIMB_FX_DEM && g->shape == 1u) ? 0.0f : lfo;
+            float vb_env = 1.0f;
+            if (g->mode == NIMB_FX_VB2STD || g->mode == NIMB_FX_VB2CUS) {
+                d->env += g->c[2] * (1.0f - d->env);
+                vb_env = d->env;
+            }
         for (v = 0; v < voices; v++) {
             float vd = g->a[v] > 0.0f ? g->a[v] : g->depth;
-            float pos = base + g->b[v] + moff + lfo * vd * sweep;
+            float lfov = lfo_use;
+            if (g->mode == NIMB_FX_L6_TRICHR) {
+                float phv = d->phase + (float)v * 0.333333f;
+                vd = g->a[v];
+                while (phv >= 1.0f) phv -= 1.0f;
+                lfov = phv < 0.5f ? 4.0f * phv - 1.0f : 3.0f - 4.0f * phv;
+            }
+            lfov *= vb_env;
+            float pos = base + g->b[v] + moff + lfov * vd * sweep;
             /* mod_read_age_len(f, NIMB_MOD_SAMPLES, pos), inlined with the
              * bank hoisted: same clamp, indices and interpolation. */
             float age = pos, frac;
@@ -2294,19 +2422,47 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
         dl = sum / (float)voices;
         d->lp += g->c[3] * (dl - d->lp);
         dl = d->lp;
-        if (g->mode == NIMB_FX_L6_ROTDUM || g->mode == NIMB_FX_L6_ROTHRN)
-            dl *= 0.78f + 0.22f * fm_sinf(2.0f * (float)FM_PI * d->phase2);
+        if (g->mode == NIMB_FX_CE5) {
+            float hpv = d->hp;
+            hpv += g->c[1] * (dl - hpv);
+            d->hp = hpv;
+            dl -= hpv;   /* LOW FILTER is a wet high-pass, split from HIGH */
+        }
+        if (g->mode == NIMB_FX_L6_ROTDUM || g->mode == NIMB_FX_L6_ROTHRN) {
+            /* AM locked to the rotor phase (90 deg ahead per side), HORN
+             * DEPTH sets AM depth on the horn, DRIVE saturates the wet. */
+            float amd = g->mode == NIMB_FX_L6_ROTHRN ? 0.05f + 0.45f * g->c[1] : 0.22f;
+            dl *= 1.0f - amd + amd * fm_sinf(2.0f * (float)FM_PI * (d->phase + (side ? 0.75f : 0.25f)));
+            dl = softclip(dl * (0.6f + 0.8f * g->drive)) * 0.85f;
+        }
         {
             float put = x + g->extra * dl;
             if (g->extra > 0.40f) put = softclip(put);
             bank[wpos] = q15_quant(put, &f->qerr, c);
         }
         if (++f->w >= NIMB_MOD_SAMPLES) f->w = 0;
+        }   /* vb_env/lfo_use scope */
         wet = g->mix;
-        y = x + wet * (dl - x);
-        if (g->mode == NIMB_FX_CE1) y *= g->drive;   /* LEVEL CONTROL is real */
-        if (g->mode == NIMB_FX_CE5) y *= 0.55f + 0.45f * g->drive;  /* E.LEVEL trim */
-        return y;
+        /* Per-identity wet laws (the old universal crossfade was wrong for
+         * nearly every model here): */
+        if (g->mode == NIMB_FX_VB2STD || g->mode == NIMB_FX_VB2CUS)
+            return dl;                                   /* vibrato is wet-only */
+        if (g->mode == NIMB_FX_CE1) {
+            if (g->shape == 1u) return dl * g->drive;    /* vibrato position */
+            return (x + wet * dl) * g->drive;            /* LEVEL CONTROL is real */
+        }
+        if (g->mode == NIMB_FX_CE5)
+            return x + g->drive * dl;                    /* E.LEVEL additive */
+        if (g->mode == NIMB_FX_BF3_GATEPAN) {
+            float tgt = lfo > 0.0f ? 1.0f : 0.0f;
+            float sg;
+            d->gate += 0.30f * (tgt - d->gate);
+            sg = side == 0u ? d->gate : 1.0f - d->gate;
+            return x + wet * dl * (0.25f + 1.5f * sg);
+        }
+        if (g->mode == NIMB_FX_L6_ROTDUM || g->mode == NIMB_FX_L6_ROTHRN)
+            return x + wet * (dl - x);                   /* MIX knob: blend */
+        return x + wet * dl;                             /* additive echo/chorus wet */
     }
 
     if (g->family == MF_REVERB) {
@@ -2390,7 +2546,13 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
             /* off+idx and off+ridx stay below 2048+503 < NIMB_MOD_SAMPLES for
              * every reverb comb (line lengths come from reverb_lines). */
             damp = (float)bank[off + ridx];
-            d->q[i] += 0.02f * (damp - d->q[i]);
+            /* Tone now actually drives per-comb loop damping: coefficient
+             * from the Tone knob (dark: long LP in the loop, tails decay
+             * HF-first; bright: near-transparent), lightly varied per comb
+             * by its nominal damping.  Was fixed 0.02 for every mode while
+             * Tone mostly moved output gain -- the catalogue's biggest
+             * single control-law defect. */
+            d->q[i] += (0.004f + 0.5f * g->tone * g->tone) * (1.15f - g->b[i] * 0.5f) * (damp - d->q[i]);
             bank[off + idx] = q15_quant(feed + g->a[i] * (d->q[i] - d->lp), &f->qerr, c);
             sum += damp;
             if (i == 2u) d->lp += g->c[0] * (damp - d->lp);
@@ -2415,18 +2577,28 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
             y += (g->mode == NIMB_FX_RV6SHIMMER ? 0.32f : 0.16f) * (oct - d->dc);
         }
         if (g->mode == NIMB_FX_VZDUCKING || g->mode == NIMB_FX_RV6DYN) {
-            /* RV-6 DYN ducks fast and recovers quickly; Verbzilla DUCKING
-             * swells slower and hangs on longer. */
-            float atk = g->mode == NIMB_FX_RV6DYN ? 0.12f : 0.05f;
-            float rel = g->mode == NIMB_FX_RV6DYN ? 0.004f : 0.0008f;
-            d->env += (fm_fabsf(x) > d->env ? atk : rel) * (fm_fabsf(x) - d->env);
+            /* Normalised envelope, phrase-rate timing (the old Q15-scale
+             * env pinned the duck at a constant ~0.3x with 0.3-8 ms taus):
+             * RV-6 DYN ducks in ~8 ms, back in ~300 ms; Verbzilla DUCKING
+             * swells in ~25 ms, hangs ~1 s. */
+            float an = fm_fabsf(x) * (1.0f / 32768.0f);
+            float atk = g->mode == NIMB_FX_RV6DYN ? 0.004f : 0.0013f;
+            float rel = g->mode == NIMB_FX_RV6DYN ? 0.00011f : 0.00003f;
+            d->env += (an > d->env ? atk : rel) * (an - d->env);
             y *= 1.0f - 0.70f * d->env / (0.02f + d->env);
         }
         if (g->mode == NIMB_FX_CTXGATED) {
-            d->gate += (fm_fabsf(x) > 0.005f ? 0.30f : 0.0018f) * ((fm_fabsf(x) > 0.005f ? 1.0f : 0.0f) - d->gate);
+            /* Gated: tail sustains while input plays, then cuts with the
+             * DECAY-derived release (c[1]) instead of a 17 ms noise gate. */
+            float an = fm_fabsf(x) * (1.0f / 32768.0f);
+            float tgt = an > 0.01f ? 1.0f : 0.0f;
+            d->gate += (tgt > d->gate ? 0.20f : g->c[1]) * (tgt - d->gate);
             y *= d->gate * tail;
         }
-        y *= 0.75f + 0.50f * g->tone;
+        if (g->mode >= NIMB_FX_TSPRSHORT && g->mode <= NIMB_FX_TSPRLONG)
+            y *= 0.25f + 1.5f * g->drive;   /* TrueSpring LEVEL (was dead) */
+        /* (former unconditional 0.75+0.5*tone output gain removed: Tone is
+         * per-comb damping now, see the comb loop.) */
         if (g->mode >= NIMB_FX_TSPRSHORT) {
             /* True Spring tremolo on the wet path (was configured in
              * depth/rate/shape but never applied).  Phase advances via
@@ -2435,45 +2607,82 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
             y *= amp;
         }
         wet = g->mix;
+        /* Send-law units keep dry at unity and add wet (RV-6, HOF2, F6G15,
+         * True Spring, RV7REV); Context/Verbzilla genuinely crossfade. */
+        if ((g->mode >= NIMB_FX_RV6HALL && g->mode <= NIMB_FX_RV6DYN) ||
+            (g->mode >= NIMB_FX_HOF2ROOM && g->mode <= NIMB_FX_HOF2LOFI) ||
+            g->mode == NIMB_FX_F6G15 || g->mode == NIMB_FX_RV7REV ||
+            (g->mode >= NIMB_FX_TSPRSHORT && g->mode <= NIMB_FX_TSPRLONG))
+            return x + wet * y;
         return x + wet * (y - x);
     }
 
     if (g->family == MF_RING) {
         float lfo_v = g->depth > 0.0f ? mod_lfo(g, d) : 0.0f;
-        int fm = g->mode == NIMB_FX_L6_RING && g->tone > 0.5f;
-        float carrier = g->c[0] * (fm ? 1.0f + 0.60f * lfo_v : 1.0f);
-        float osc;
+        float carrier, osc, sine_v;
+        if (g->mode == NIMB_FX_RM102) {
+            /* Moog MF-102: sine carrier, LFO FM by up to +-3 octaves. */
+            carrier = g->c[0] * fm_exp2f(lfo_v * g->depth * 3.0f);
+            d->phase2 += carrier / (float)NIMB_SRATE;
+            while (d->phase2 >= 1.0f) d->phase2 -= 1.0f;
+            while (d->phase2 < 0.0f) d->phase2 += 1.0f;
+            osc = fm_sinf(2.0f * (float)FM_PI * d->phase2);
+            y = x * osc * (0.25f + 0.75f * g->drive);
+            return x + g->mix * (y - x);
+        }
+        if (g->mode == NIMB_FX_L6_RING) {
+            /* Continuous AM<->FM blend (tone) and sine<->square carrier morph (c[1]). */
+            carrier = g->c[0] * (1.0f + 0.60f * g->tone * lfo_v);
+            d->phase2 += carrier / (float)NIMB_SRATE;
+            while (d->phase2 >= 1.0f) d->phase2 -= 1.0f;
+            while (d->phase2 < 0.0f) d->phase2 += 1.0f;
+            sine_v = fm_sinf(2.0f * (float)FM_PI * d->phase2);
+            osc = sine_v * (1.0f - g->c[1])
+                + (d->phase2 < 0.5f ? 1.0f : -1.0f) * g->c[1] * 0.785f;
+            osc *= 1.0f + (1.0f - g->tone) * g->depth * lfo_v;
+            y = x * osc * (0.25f + 0.75f * g->drive);
+            return x + g->mix * (y - x);
+        }
+        /* Randy's Revenge: carrier by SQ/SI, wet-only LPF, VOLUME post-mix
+         * (unity at noon). */
+        carrier = g->c[0];
         d->phase2 += carrier / (float)NIMB_SRATE;
         while (d->phase2 >= 1.0f) d->phase2 -= 1.0f;
         osc = g->shape == 1u ? (d->phase2 < 0.5f ? 1.0f : -1.0f) :
-              g->shape == 2u ? (d->phase2 < 0.25f || d->phase2 >= 0.75f ? 1.0f : -1.0f) :
                                fm_sinf(2.0f * (float)FM_PI * d->phase2);
-        if (!fm) osc *= 1.0f + g->depth * lfo_v;
-        y = x * osc * (0.25f + 0.75f * g->drive);
-        return x + g->mix * (y - x);
+        y = x * osc;
+        d->lp += g->c[1] * (y - d->lp);
+        return (x + g->mix * (d->lp - x)) * (0.6f + 0.8f * g->drive);
     }
 
     if (g->family == MF_COMP) {
-        /* CS-3: peak envelope with real ATTACK (rate) and SUSTAIN (depth);
-         * TONE is the post-compression treble roll-off, as on the pedal. */
-        float a = fm_fabsf(x);
+        /* CS-3 (normalised envelope): ATTACK sets the detector attack
+         * coefficient, SUSTAIN sets ratio and its coupled makeup (the hiss
+         * swell is the pedal's signature), LEVEL reaches silence at CCW,
+         * TONE is the shallow post-shelf (a[0] LP cached at config). */
+        float a = fm_fabsf(x) * (1.0f / 32768.0f);
         float k = 1.0f / (1.0f + g->rate * 64.0f);
         float cy;
         d->env += (a > d->env ? k : 0.0009f) * (a - d->env);
         wet = 1.0f / (1.0f + g->depth * d->env / (0.05f + d->env));
-        cy = x * wet * (0.7f + 0.6f * g->drive);
+        cy = x * wet * (0.5f + 0.18f * g->depth) * (g->drive * 1.6f);
         d->lp += g->a[0] * (cy - d->lp);
         return 0.25f * cy + 0.75f * d->lp;
     }
 
     if (g->family == MF_GATE) {
-        /* NS-2 style gate: smoothed edges (no clicks), REDUCTION leaves a
-         * -22 dB floor below threshold instead of a hard chop. */
-        float a = fm_fabsf(x);
+        /* NS-2 (normalised envelope, ~3 dB hysteresis around a[1]): smoothed
+         * edges, REDUCTION leaves a -22 dB floor instead of a hard chop.
+         * The envelope detector was previously authored against [-1,1]
+         * signals, so the threshold was never reached on Q15-scale audio
+         * and the gate could not close at all. */
+        float a = fm_fabsf(x) * (1.0f / 32768.0f);
         float tgt;
-        d->env += (a > d->env ? 0.25f : g->rate * 0.02f) * (a - d->env);
-        tgt = d->env > 0.002f + 0.02f * g->drive ? 1.0f : 0.0f;
-        d->gate += (tgt > d->gate ? 0.25f : 0.004f + g->rate * 0.01f) * (tgt - d->gate);
+        d->env += (a > d->env ? 0.25f : 0.02f) * (a - d->env);
+        if (!d->w[0] && d->env > g->a[1] * 1.3f) d->w[0] = 1u;
+        else if (d->w[0] && d->env < g->a[1] * 0.7f) d->w[0] = 0u;
+        tgt = d->w[0] ? 1.0f : 0.0f;
+        d->gate += (tgt > d->gate ? 0.25f : g->a[0]) * (tgt - d->gate);
         if (g->mode == NIMB_FX_NS2RED)
             return x * g->mix * (0.08f + 0.92f * d->gate);
         return x * g->mix * d->gate;
@@ -2519,45 +2728,54 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
     }
 
     if (g->family == MF_MODFLT) {
-        /* Resonant ladder swept by the tap-scaled LFO: one-pole low-pass
-         * with band feedback (the AUTOWAH topology, LFO instead of envelope
-         * drive).  MODE picks LP/BP/HP from the same states. */
+        /* LFO-swept 2-pole SVF (shared core): DEPTH sweeps the centre in
+         * octaves, RESO approaches self-oscillation, MODE taps LP/BP/HP. */
         float fc = g->a[0] * fm_exp2f(lfo * g->depth * 2.2f);
-        float a, band, y2;
+        float y2;
         if (fc > 12000.0f) fc = 12000.0f;
         else if (fc < 30.0f) fc = 30.0f;
-        a = op1_a(fc);
-        d->lp += a * (x - d->lp - g->a[1] * d->hp);
-        d->hp = x - d->lp;
-        d->dc += 0.06f * (d->hp - d->dc);
-        band = d->hp - d->dc;
-        y2 = g->shape == 0u ? d->lp : g->shape == 2u ? d->hp : band;
+        y2 = svf2_tick(d, x, fc, g->a[1], g->shape);
         return x + g->mix * (y2 - x);
     }
 
     if (g->family == MF_WAH) {
-        /* GCB-95's inductor: one resonant band path controlled by SWEEP. */
-        float a = g->a[0];
-        d->lp += a * (x - d->lp - 0.72f * d->hp);
-        d->hp = x - d->lp;
-        d->dc += 0.06f * (d->hp - d->dc);
-        y = 0.65f * d->dc + 0.35f * x;
-        return y;
+        /* GCB-95: fixed-resonance SVF band peaked at the treadle frequency
+         * (a[0] is now Hz, exponential law); output is the band with a
+         * small dry bleed, as the inductor path behaves. */
+        float bp = svf2_tick(d, x, g->a[0], 0.85f, 1u);
+        return bp * 1.15f + x * 0.12f;
     }
 
     if (g->family == MF_OCT) {
-        /* OC-2's two octave dividers are square-wave tracking, not a fuzz:
-         * the first flips at every zero crossing, the second at every other. */
-        float y1, y2;
-        if (x * d->last < 0.0f) {
+        /* OC-2 done as the hardware does it: a low-passed signal hits a
+         * Schmitt comparator (hysteresis scaled by the peak envelope);
+         * its rising edges clock flip-flop 1 (÷2 = "OCT 1"), whose rising
+         * edges clock flip-flop 2 (÷4 = "OCT 2").  Square amplitudes follow
+         * the envelope with a soft low-level gate.  DIRECT/OCT1/OCT2 are
+         * independent pots.  (The old every-zero-crossing version made
+         * OCT 1 a rectified 2f buzz and contained no ÷4 voice at all.) */
+        float xf, a, h, prev, p1, envs;
+        d->lp += 0.25f * (x - d->lp);
+        xf = d->lp;
+        a = fm_fabsf(xf);
+        d->env += (a > d->env ? 0.05f : 0.001f) * (a - d->env);
+        h = 0.18f * d->env + 40.0f;
+        if (!d->hp) d->hp = -1.0f;
+        prev = d->hp;
+        if (xf > h) d->hp = 1.0f;
+        else if (xf < -h) d->hp = -1.0f;
+        if (d->hp > 0.0f && prev < 0.0f) {
+            p1 = d->flip;
             d->flip = -d->flip;
-            d->gate = d->gate > 0.5f ? 0.0f : 1.0f;
-            if (d->gate > 0.5f) d->dc = d->dc > 0.0f ? -1.0f : 1.0f;
+            if (p1 < 0.0f && d->flip > 0.0f) d->dc = -d->dc;
         }
-        d->last = x;
-        y1 = d->flip > 0.0f ? x : -x;
-        y2 = d->dc >= 0.0f ? x : -x;
-        y = (1.0f - g->mix) * g->drive * x + 0.65f * g->depth * y1 + 0.45f * g->mix * y2;
+        if (!d->flip) d->flip = 1.0f;
+        if (!d->dc) d->dc = 1.0f;
+        d->last = xf;
+        envs = d->env / (d->env + 2500.0f);
+        y = g->drive * x
+          + g->depth * 0.8f * d->flip * d->env * envs
+          + g->mix * 0.8f * d->dc * d->env * envs;
         return y;
     }
 
@@ -2569,13 +2787,10 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
          * UP/DWN/ST switch.  (A modulated delay alone is vibrato, not a
          * frequency shift; the carrier phase lives in phase2, which
          * mod_tick leaves alone for this family.) */
-        static const float HC[31] = {
-            -0.04244f, 0.0f, -0.04897f, 0.0f, -0.05787f, 0.0f, -0.07074f, 0.0f,
-            -0.09095f, 0.0f, -0.12732f, 0.0f, -0.21221f, 0.0f, -0.63662f, 0.0f,
-             0.63662f, 0.0f,  0.21221f, 0.0f,  0.12732f, 0.0f,  0.09095f, 0.0f,
-             0.07074f, 0.0f,  0.05787f, 0.0f,  0.04897f, 0.0f,  0.04244f
+        static const float HC[63] = {
+            -0.00164f, 0.00000f, -0.00196f, 0.00000f, -0.00277f, 0.00000f, -0.00414f, 0.00000f, -0.00617f, 0.00000f, -0.00899f, 0.00000f, -0.01274f, 0.00000f, -0.01761f, 0.00000f, -0.02391f, 0.00000f, -0.03209f, 0.00000f, -0.04298f, 0.00000f, -0.05811f, 0.00000f, -0.08085f, 0.00000f, -0.11996f, 0.00000f, -0.20773f, 0.00000f, -0.63512f, 0.00000f, 0.63512f, 0.00000f, 0.20773f, 0.00000f, 0.11996f, 0.00000f, 0.08085f, 0.00000f, 0.05811f, 0.00000f, 0.04298f, 0.00000f, 0.03209f, 0.00000f, 0.02391f, 0.00000f, 0.01761f, 0.00000f, 0.01274f, 0.00000f, 0.00899f, 0.00000f, 0.00617f, 0.00000f, 0.00414f, 0.00000f, 0.00277f, 0.00000f, 0.00196f, 0.00000f, 0.00164f
         };
-        float dir = g->shape == 1u ? -1.0f : g->shape == 2u ? 0.0f : 1.0f;
+        float dir = g->shape == 1u ? -1.0f : g->shape == 2u ? (side == 0u ? 1.0f : -1.0f) : 1.0f;   /* ST: up one side, down the other */
         float sh = dir * g->rate;
         float imag = 0.0f, real, co, si;
         uint32_t j;
@@ -2586,7 +2801,7 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
         while (d->phase2 >= 1.0f) d->phase2 -= 1.0f;
         while (d->phase2 < 0.0f) d->phase2 += 1.0f;
         wpos = f->w;   /* maintained below NIMB_MOD_SAMPLES (see mod_read_age_len) */
-        for (j = 0; j < 31u; j++) {
+        for (j = 0; j < 63u; j++) {
             int32_t ii;
             if (HC[j] == 0.0f) continue;
             /* Integer ages: mod_read_age_len with frac 0 is this exact tap. */
@@ -2595,7 +2810,7 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
             imag += HC[j] * (float)bank[ii];
         }
         {
-            int32_t ii = (int32_t)wpos - 16;
+            int32_t ii = (int32_t)wpos - 32;
             if (ii < 0) ii += (int32_t)NIMB_MOD_SAMPLES;
             real = (float)bank[ii];
         }
@@ -2616,23 +2831,28 @@ static float mod_process(uint32_t c, uint32_t s, float x, uint32_t side)
             d->gate += 0.20f * (g->d[step] - d->gate);   /* click-free step edges */
             return x * d->gate;
         }
-        /* PN-2: sine tremolo (sine at half rate in the PAN position, the
-         * slower counter-phase the mono insert can still express).
-         * TR-2 WAVE: saw / square / triangle from its stored switch. */
-        if (g->mode == NIMB_FX_PN2)
-            wv = fm_sinf(2.0f * (float)FM_PI * (g->shape == 1u ? d->phase2 : d->phase));
-        else if (g->shape == 1u)
-            wv = 1.0f - 2.0f * d->phase;
-        else if (g->shape == 2u) {
-            float tgt = d->phase < 0.5f ? 1.0f : -1.0f;
+        /* PN-2: TREM is a sine tremolo; PAN is complementary L/R gains from
+         * the same LFO (per-side state).  TR-2 WAVE morphs continuously
+         * triangle->square (c[0]); there is no sawtooth mode on the pedal.
+         * Depth now reaches silence at the trough (was floored at ~0.75x). */
+        if (g->mode == NIMB_FX_PN2) {
+            wv = fm_sinf(2.0f * (float)FM_PI * d->phase);
+            if (g->shape == 1u) {
+                float gl = 1.0f - g->depth * (0.5f - 0.5f * wv);
+                float gr = 1.0f - g->depth * (0.5f + 0.5f * wv);
+                return x * (side == 0u ? gl : gr);
+            }
+            amp = 1.0f - g->depth * (0.5f - 0.5f * wv);
+            return x * amp;
+        }
+        {
+            float tri = d->phase < 0.5f ? 4.0f * d->phase - 1.0f : 3.0f - 4.0f * d->phase;
+            float tgt = d->phase < 0.5f ? -1.0f : 1.0f;
             d->gate += 0.35f * (tgt - d->gate);
-            wv = d->gate;
-        } else if (g->shape == 3u)
-            wv = d->phase < 0.5f ? 4.0f * d->phase - 1.0f : 3.0f - 4.0f * d->phase;
-        else
-            wv = lfo;
+            wv = tri * (1.0f - g->c[0]) + d->gate * g->c[0];
+        }
         amp = 1.0f - g->depth * (0.5f - 0.5f * wv);
-        return x * (0.5f + 0.5f * amp);
+        return x * amp;
     }
 
     return x;
@@ -2721,7 +2941,7 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
         /* MXR M104 panel order is OUTPUT then DISTORTION. */
         if (type == NIMB_FX_DISTP) { drive_u = u1; level_p = p[0]; }
         phase_u = 0.5f;
-        g->hp_a = op1_a(720.0f * fm_exp2f(-5.6f * drive_u));
+        g->hp_a = op1_a(720.0f * fm_exp2f(-5.6f * (1.0f - drive_u)));   /* corner rises with gain (was inverted) */
         g->lp_a = op1_a(type == NIMB_FX_DISTP ? 15900.0f : 8200.0f);
         bq_peak_calc(&dirt_eq[0][c][s], 1500.0f,
                      type == NIMB_FX_DISTP ? 4.0f : 1.0f);   /* OD-250 half: stack tooth selection */
@@ -2745,8 +2965,9 @@ static void dirt_config(uint32_t c, uint32_t s, uint8_t type, const int8_t p[NIM
         g->tone_a = op1_a(320.0f);
         g->post_hp_a = op1_a(500.0f);   /* blend crossover: was 234/1063 Hz, whose deep mid dip starved loop teeth */
         g->blend = 1;
-        notch = -12.0f * (1.0f - 2.0f * fm_fabsf(tone_u - 0.5f));
-        bq_peak_calc(&dirt_eq[0][c][s], 500.0f * (1.0f + (tone_u - 0.5f) * 0.4f), notch);
+        g->mix = tone_u;   /* TONE is the two-path blend (was: never set, stuck at 0.5) */
+        bq_flat(&dirt_eq[0][c][s]);
+        (void)notch;
         break;
     case NIMB_FX_HM1:
         /* HM-2: DIST / COLOR MIX H / LEVEL / COLOR MIX L.  No MID control. */
@@ -4279,6 +4500,12 @@ static void internal_tick(void)
                     } else if (type == NIMB_FX_RV7REV) {
                         if (fx[0][c][sidx].carry) xl = rv7_tail(c, sidx, xl, 0);
                         if (fx[1][c][sidx].carry) xr = rv7_tail(c, sidx, xr, 1);
+                    } else if (type >= NIMB_FX_VZ63SPRING && type <= NIMB_FX_VZECHO &&
+                               mcfg[c][sidx].drive > 0.5f) {
+                        /* Verbzilla TRAILS on: combs keep decaying on zero
+                         * input and the tail is added over the true bypass. */
+                        xl += mod_process(c, sidx, 0.0f, 0);
+                        xr += mod_process(c, sidx, 0.0f, 1);
                     }
                     continue;                   /* every other insert stays true bypass */
                 }

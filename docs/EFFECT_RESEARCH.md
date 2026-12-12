@@ -4383,6 +4383,18 @@ several are one-liners. Tier 1 fixes headline knob laws catalogue-wide.
 Tier 2 is shared DSP primitives. Tier 3 is architecture (memory, rates,
 stereo). Per-effect detail lives in sections 3–7.
 
+**Implementation status (v0.2.0):** Tier 0 is implemented (Q15 envelope
+units, AW-2/Mu-Tron remaps, tremolo/octave/ring laws, dead-knob wiring,
+DEM remap, PH-100 stages/presets, tap-flag removal), as is most of Tier 1
+(reverb Tone→per-comb damping + send-law mix, per-identity wet laws,
+chorus/vibrato rescaling to chip physics, DM-2 log clock law, gated/
+ducking retiming, SG-1 state machine) and the Tier-2 SVF core shared by
+MODFLT/AW-2/Mu-Tron/Cry Baby, per-side phaser laws, and the 63-tap Hilbert
+shifter. Remaining: the feedback-diode clipper primitives and oversampling
+upgrade (Tier 2, drive cluster), SL-2 pattern tables, and the Tier-3
+architecture items (bank growth, spring engine, shimmer pitch feedback,
+GRANREV polyphony, 48 kHz strips).
+
 ### Tier 0 — correctness (dead or inverted controls)
 
 | Fix | Where |
