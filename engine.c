@@ -442,10 +442,44 @@ static void nimb_pool_free(uint16_t block)
         nimb_pool_map[i] = 0u;
 }
 
-static uint8_t *nimb_pool_ptr(uint16_t block)
+/* Bank clearing is spread over ticks instead of memset()ing whole banks
+ * (up to 96 KB for the RV-7 bank) inside one audio block -- those spikes
+ * overran host deadlines and crackled.  The audio flow owns the queue
+ * (apply/reset only ever run there, plus pre-audio init).  A stale read
+ * for the few ticks a clear lags is inaudible (the bank is being written
+ * before it is meaningfully read). */
+#define CLR_QN 40u
+static struct { int16_t *base; int16_t *cur; uint32_t left; } clr_q[CLR_QN];
+static uint32_t clr_head, clr_tail;
+static void bank_clear_async(int16_t *ptr, uint32_t bytes)
 {
-    return block && block <= NIMB_POOL_BLKS ?
-        nimb_fx_pool + ((uint32_t)block - 1u) * 256u : nimb_fx_pool;
+    uint32_t i;
+    for (i = clr_head; i < clr_tail; i++)
+        if (clr_q[i & (CLR_QN - 1u)].base == ptr) return;   /* already clearing */
+    if (clr_tail - clr_head >= CLR_QN) { memset(ptr, 0, bytes); return; }
+    clr_q[clr_tail & (CLR_QN - 1u)].base = ptr;
+    clr_q[clr_tail & (CLR_QN - 1u)].cur = ptr;
+    clr_q[clr_tail & (CLR_QN - 1u)].left = bytes / 2u;
+    clr_tail++;
+}
+static void bank_clear_pump(void)
+{
+    uint32_t budget = 8192u;   /* samples per tick */
+    while (budget && clr_head != clr_tail) {
+        uint32_t idx = clr_head & (CLR_QN - 1u);
+        uint32_t n = clr_q[idx].left < budget ? clr_q[idx].left : budget;
+        memset(clr_q[idx].cur, 0, (size_t)n * sizeof(int16_t));
+        clr_q[idx].cur += n;
+        clr_q[idx].left -= n;
+        budget -= n;
+        if (!clr_q[idx].left) clr_head++;
+    }
+}
+
+static int16_t *nimb_pool_ptr(uint16_t block)
+{
+    return (int16_t *)(block && block <= NIMB_POOL_BLKS ?
+        nimb_fx_pool + ((uint32_t)block - 1u) * 256u : nimb_fx_pool);
 }
 
 uint32_t nimb_engine_mem_free(void)
@@ -539,7 +573,7 @@ static void delay_config(uint32_t c, nimb_fx_state_t *d, const int8_t p[4])
         d->len = len;
         d->w = 0;
         d->dly_z = 0.0f;
-        memset(nimb_pool_ptr(d->block), 0, NIMB_DLY_BYTES);
+        bank_clear_async(nimb_pool_ptr(d->block), NIMB_DLY_BYTES);
     } else {
         d->len = len;
     }
@@ -4277,7 +4311,7 @@ void nimb_engine_apply(const nimb_settings_t *s)
                             fx[side][c][sidx].w = 0;
                             fx[side][c][sidx].kind = 1u;
                             fx[side][c][sidx].qerr = 0.0f;
-                            memset(nimb_pool_ptr(blk), 0, NIMB_DLY_BYTES);
+                            bank_clear_async(nimb_pool_ptr(blk), NIMB_DLY_BYTES);
                         } else {
                             fx[side][c][sidx].block = 0xFFFFu;    /* out of memory: hard-wire it */
                             fx[side][c][sidx].bank_ptr = NULL;
@@ -4299,7 +4333,7 @@ void nimb_engine_apply(const nimb_settings_t *s)
                             fx[side][c][sidx].w = 0;
                             fx[side][c][sidx].kind = 3u;
                             fx[side][c][sidx].qerr = 0.0f;
-                            memset(nimb_pool_ptr(blk), 0, NIMB_DD8_BYTES);
+                            bank_clear_async(nimb_pool_ptr(blk), NIMB_DD8_BYTES);
                         } else {
                             fx[side][c][sidx].block = 0xFFFFu;
                             fx[side][c][sidx].bank_ptr = NULL;
@@ -4353,7 +4387,7 @@ void nimb_engine_apply(const nimb_settings_t *s)
                             fx[side][c][sidx].kind = bank_kind;
                             fx[side][c][sidx].w = 0;
                             fx[side][c][sidx].qerr = 0.0f;
-                            memset(nimb_pool_ptr(blk), 0, bank_bytes);
+                            bank_clear_async(nimb_pool_ptr(blk), bank_bytes);
                         } else {
                             fx[side][c][sidx].block = 0xFFFFu;
                             fx[side][c][sidx].bank_ptr = NULL;
@@ -4537,7 +4571,7 @@ void nimb_engine_reset(void)
         for (c = 0; c < NIMB_CH; c++)
             for (i = 0; i < NIMB_SLOTS; i++)
                 if (fx[side][c][i].block && fx[side][c][i].block != 0xFFFFu)
-                    memset(nimb_pool_ptr(fx[side][c][i].block), 0,
+                    bank_clear_async(nimb_pool_ptr(fx[side][c][i].block),
                            fx[side][c][i].kind == 4u ? NIMB_BIGREV_BYTES :
                            fx[side][c][i].kind == 3u ? NIMB_DD8_BYTES :
                            fx[side][c][i].kind == 2u ? NIMB_MOD_BYTES : NIMB_DLY_BYTES);
@@ -4838,6 +4872,7 @@ static void internal_tick(void)
     float sum_l = 0.0f, sum_r = 0.0f;
     float depth = (float)cfg.drift_depth / 100.0f;
 
+    bank_clear_pump();
     update_drift();
     update_evolve();
     if ((++ge_div & 1023u) == 0u) {
