@@ -1,8 +1,10 @@
 # NIMB-VIBE
 
 Pocket-sized no-input mixing board for **Vibe FM**. Four true-stereo feedback
-strips, 104 effects per insert slot, endless feedback — built for harsh noise
-and drone. A native Vibe FM port of [NIMB-101](https://github.com/Tower0fSilence/NIMB-101)
+strips (**4 channels, each with 4 effect slots** — 16 inserts total, 104 effects
+to choose from — plus a **4×4 monitor matrix** routing every finished strip to
+the left/right mix), endless feedback — built for harsh noise and drone. A
+native Vibe FM port of [NIMB-101](https://github.com/Tower0fSilence/NIMB-101)
 for the M-VAVE FM-1, rewritten for the bigger host: stereo everywhere, and each
 channel doubles as an FX board.
 
